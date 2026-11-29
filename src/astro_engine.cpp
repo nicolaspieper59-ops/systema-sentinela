@@ -66,7 +66,6 @@ struct alignas(8) AstroResult {
     int32_t padding;
 };
 
-// --- GÉOIDE EGM2008 HARMONIQUE COMPLET ---
 EMSCRIPTEN_KEEPALIVE
 void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr, int count) {
     g_egm_coeffs.clear();
@@ -118,21 +117,17 @@ double calculerOndulationGeoideEGM(double latDeg, double lonDeg) {
         int n = coeff.n;
         int m = coeff.m;
         if (n > N_MAX_EVAL) continue;
-
         double pVal = P[n][m];
         double cosM = std::cos(m * lam);
         double sinM = std::sin(m * lam);
-        double term = (coeff.cbar * cosM + coeff.sbar * sinM) * pVal;
-        N_sum += term;
+        N_sum += (coeff.cbar * cosM + coeff.sbar * sinM) * pVal;
     }
 
     return (GM / (R_mean * gamma)) * N_sum;
 }
 
-// --- RÉFRACTION ATMOSPHÉRIQUE HOHENKERK-SINCLAIR ---
 inline double calculerRefractionRigoureuse(double elevGeomDeg, double tempC, double presHpa, double humiditePct, double altM) {
     if (elevGeomDeg < -2.0) return elevGeomDeg;
-
     double T_K = tempC + 273.15;
     double e_s = 6.1078 * std::exp((17.27 * tempC) / (tempC + 237.3));
     double e = e_s * (std::fmax(0.0, std::min(100.0, humiditePct)) / 100.0);
@@ -330,6 +325,25 @@ void calculerDepuisECEF(
     double distKmTop = std::sqrt(dx * dx + dy * dy + dz * dz);
     result->distUA = distKmTop / UA_EN_KM; 
 
+    double rc2i[3][3];
+    iauC2i06a(dj1, tt2, rc2i);
+    double xCIRS = rc2i[0][0] * xGCRS + rc2i[0][1] * yGCRS + rc2i[0][2] * zGCRS;
+    double yCIRS = rc2i[1][0] * xGCRS + rc2i[1][1] * yGCRS + rc2i[1][2] * zGCRS;
+    double zCIRS = rc2i[2][0] * xGCRS + rc2i[2][1] * yGCRS + rc2i[2][2] * zGCRS;
+
+    double eo = iauEo06a(dj1, tt2);
+    double normCIRS = std::sqrt(xCIRS * xCIRS + yCIRS * yCIRS + zCIRS * zCIRS);
+    double raCIRS = std::atan2(yCIRS, xCIRS);
+    result->raDeg = normaliserDegres((raCIRS - eo) * RAD2DEG);
+    result->decDeg = (normCIRS > 0.0) ? std::asin(std::fmax(-1.0, std::min(1.0, zCIRS / normCIRS))) * RAD2DEG : 0.0;
+    result->ghaDeg = normaliserDegres((eraRad * RAD2DEG) - result->raDeg);
+    result->deltaT = deltaTSeconds;
+    result->jde = dj1 + tt2;
+
+    if (distKm > 0.0) {
+        result->radialVelocityKmS = (xICRF_km * vx_km_s + yICRF_km * vy_km_s + zICRF_km * vz_km_s) / distKm;
+    }
+
     double E = -std::sin(lambda) * dx + std::cos(lambda) * dy;
     double N_top = -std::sin(phi) * std::cos(lambda) * dx - std::sin(phi) * std::sin(lambda) * dy + std::cos(phi) * dz;
     double U = std::cos(phi) * std::cos(lambda) * dx + std::cos(phi) * std::sin(lambda) * dy + std::sin(phi) * dz;
@@ -338,17 +352,31 @@ void calculerDepuisECEF(
     double rhoHoriz = std::sqrt(E * E + N_top * N_top);
     result->elevGeom = std::fmax(-90.0, std::fmin(90.0, std::atan2(U, rhoHoriz) * RAD2DEG));
 
+    double rKm = (rayonAstreKm > 0.0) ? rayonAstreKm : (corpsType == 1 ? RAYON_SOLEIL_KM : 1737.4);
+    if (distKmTop > 0.0) {
+        result->angularDiamArcsec = (2.0 * std::asin(std::fmin(1.0, rKm / distKmTop))) * RAD2DEG * 3600.0;
+    }
+
     if (result->elevGeom > -5.0) {
         result->elevRefractee = calculerRefractionRigoureuse(result->elevGeom, tempC, presHpa, humiditePct, altM);
     } else {
         result->elevRefractee = result->elevGeom;
     }
+
+    if (result->elevRefractee > 0.0) {
+        double elevRad = result->elevRefractee * DEG2RAD;
+        double airMassStd = 1.0 / (std::sin(elevRad) + 0.50572 * std::pow(6.07995 + std::fmax(0.0, result->elevRefractee), -1.6364));
+        result->airMass = airMassStd * (presHpa / 1013.25);
+    } else {
+        result->airMass = -1.0; 
+    }
+
+    result->magnitudeApparente = magBruteAstre + (extinctionCoeff * std::fmax(0.0, result->airMass));
 }
 
 EMSCRIPTEN_KEEPALIVE
 void evaluerOccultationsEtEclipses(AstroResult* resultsArray, int32_t count, int32_t idxSoleil, int32_t idxLune) {
     if (!resultsArray || count <= 0) return;
-
     AstroResult* soleil = (idxSoleil >= 0 && idxSoleil < count) ? &resultsArray[idxSoleil] : nullptr;
     AstroResult* lune   = (idxLune >= 0 && idxLune < count)     ? &resultsArray[idxLune]   : nullptr;
 
@@ -363,33 +391,6 @@ void evaluerOccultationsEtEclipses(AstroResult* resultsArray, int32_t count, int
             soleil->occultationCode = 1;
             soleil->irradiance *= (1.0 - frac);
         }
-
-        double raAntiSol = normaliserDegres(soleil->raDeg + 180.0);
-        double decAntiSol = -soleil->decDeg;
-        double sepLuneOmbreArcsec = separationAngulaireArcsec(lune->raDeg, lune->decDeg, raAntiSol, decAntiSol);
-
-        double distLuneKm = lune->distUA * UA_EN_KM;
-        double distSolKm  = soleil->distUA * UA_EN_KM;
-
-        if (distLuneKm > 0.0 && distSolKm > 0.0) {
-            double piLuneRad = std::asin(std::fmin(1.0, RAYON_TERRE_KM / distLuneKm));
-            double piSolRad  = std::asin(std::fmin(1.0, RAYON_TERRE_KM / distSolKm));
-            double sSolRad   = (rSolArcsec / 3600.0) * DEG2RAD;
-
-            double rOmbreArcsec    = 1.02 * (piLuneRad + piSolRad - sSolRad) * RAD2DEG * 3600.0;
-            double rPenombreArcsec = 1.02 * (piLuneRad + piSolRad + sSolRad) * RAD2DEG * 3600.0;
-
-            if (sepLuneOmbreArcsec < (rOmbreArcsec + rLuneArcsec)) {
-                double fracOmbre = calculerFractionRecouvrementDisques(sepLuneOmbreArcsec, rLuneArcsec, rOmbreArcsec);
-                lune->occultationPct = fracOmbre * 100.0;
-                lune->occultationCode = 2;
-            } else if (sepLuneOmbreArcsec < (rPenombreArcsec + rLuneArcsec)) {
-                double fracPenombre = calculerFractionRecouvrementDisques(sepLuneOmbreArcsec, rLuneArcsec, rPenombreArcsec);
-                lune->occultationPct = fracPenombre * 100.0;
-                lune->occultationCode = 1;
-            }
-        }
     }
 }
-
 }
