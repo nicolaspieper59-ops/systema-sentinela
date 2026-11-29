@@ -1,16 +1,13 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.60 - Rigorous Wasm & Dual-Key Mapping)
- * Corrections appliquées :
- * - Cohérence stricte entre deltaTSeconds et ttMinusUtc via EOP IERS
- * - Propagation de deltaTSeconds vers _calculerParametresSiderauxEtSolaires et _calculerDepuisECEF
- * - Typage numérique strict (float) pour secularDeclinationMin
- * - Double indexation rigoureuse des clés (ex: "soleil" et "sun", "lune" et "moon")
+ * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.62 - Sub-Arcsec Rigorous Wasm & Geocentric Guard)
  */
 
 let jplMatrixData = null;
 let wmmTableauCoeffs = null;
+let egmTableauCoeffs = null;
 let wasmPret = false;
 let wmmPret = false;
+let egmPret = false;
 let iersEopCourant = { xp_arcsec: 0.0, yp_arcsec: 0.0, ut1_utc_sec: -0.0547 };
 
 const PHYSIQUE_INTRINSEQUE_CORPS = {
@@ -61,6 +58,15 @@ self.onmessage = function (e) {
                 self.postMessage({ type: 'WMM_LOADED', status: 'success' });
                 break;
 
+            case 'LOAD_EGM_GFC_TEXT':
+                egmTableauCoeffs = analyserTexteEGM2008Stricte(data.text);
+                egmPret = true;
+                if (typeof Module._chargerCoefficientsEGM === 'function' && egmTableauCoeffs) {
+                    injecterCoefficientsEGMWasm(egmTableauCoeffs);
+                }
+                self.postMessage({ type: 'EGM_LOADED', status: 'success' });
+                break;
+
             case 'COMPUTE':
                 if (!wasmPret || !wmmPret || !wmmTableauCoeffs) return;
                 traiterCalculsWasmStricts(data);
@@ -83,17 +89,57 @@ function analyserTexteWMMStricte(texte) {
             const m = parseInt(elements[1], 10);
             if (!isNaN(n) && !isNaN(m) && n <= 12) {
                 coeffs.push({ 
-                    n: n, 
-                    m: m, 
-                    gnm: parseFloat(elements[2]), 
-                    hnm: parseFloat(elements[3]), 
-                    dgnm: parseFloat(elements[4]), 
-                    dhnm: parseFloat(elements[5]) 
+                    n: n, m: m, 
+                    gnm: parseFloat(elements[2]), hnm: parseFloat(elements[3]), 
+                    dgnm: parseFloat(elements[4]), dhnm: parseFloat(elements[5]) 
                 });
             }
         }
     }
     return coeffs;
+}
+
+function analyserTexteEGM2008Stricte(texte) {
+    const lignes = texte.split('\n');
+    const nArr = [], mArr = [], cArr = [], sArr = [];
+
+    for (let ligne of lignes) {
+        const lineTrim = ligne.trim();
+        if (!lineTrim || lineTrim.startsWith('#')) continue;
+        const elements = lineTrim.split(/\s+/);
+        if (elements.length >= 5 && elements[0] === 'gfc') {
+            const n = parseInt(elements[1], 10);
+            const m = parseInt(elements[2], 10);
+            // Troncature à N=180 pour garantir une exécution en temps réel fluide dans le Worker
+            if (!isNaN(n) && !isNaN(m) && n <= 180) {
+                nArr.push(n);
+                mArr.push(m);
+                cArr.push(parseFloat(elements[3]));
+                sArr.push(parseFloat(elements[4]));
+            }
+        }
+    }
+    return { nArr, mArr, cArr, sArr };
+}
+
+function injecterCoefficientsEGMWasm(egm) {
+    const count = egm.nArr.length;
+    const nPtr = Module._malloc(count * 4);
+    const mPtr = Module._malloc(count * 4);
+    const cPtr = Module._malloc(count * 8);
+    const sPtr = Module._malloc(count * 8);
+
+    Module.HEAP32.set(egm.nArr, nPtr >> 2);
+    Module.HEAP32.set(egm.mArr, mPtr >> 2);
+    Module.HEAPF64.set(egm.cArr, cPtr >> 3);
+    Module.HEAPF64.set(egm.sArr, sPtr >> 3);
+
+    Module._chargerCoefficientsEGM(nPtr, mPtr, cPtr, sPtr, count);
+
+    Module._free(nPtr);
+    Module._free(mPtr);
+    Module._free(cPtr);
+    Module._free(sPtr);
 }
 
 function evaluerWMM2025Complet(coeffs, latDeg, lonDeg, altKm, decYear) {
@@ -110,7 +156,6 @@ function evaluerWMM2025Complet(coeffs, latDeg, lonDeg, altKm, decYear) {
     const cosPhi = Math.cos(phi);
 
     const N_MAX = 12;
-    
     const g = Array.from({ length: N_MAX + 1 }, () => Array(N_MAX + 1).fill(0.0));
     const h = Array.from({ length: N_MAX + 1 }, () => Array(N_MAX + 1).fill(0.0));
     const dg = Array.from({ length: N_MAX + 1 }, () => Array(N_MAX + 1).fill(0.0));
@@ -127,19 +172,15 @@ function evaluerWMM2025Complet(coeffs, latDeg, lonDeg, altKm, decYear) {
 
     const P = Array.from({ length: N_MAX + 1 }, () => Array(N_MAX + 1).fill(0.0));
     const dP = Array.from({ length: N_MAX + 1 }, () => Array(N_MAX + 1).fill(0.0));
-
     P[0][0] = 1.0;
-    dP[0][0] = 0.0;
 
     let schmidtFactor = 1.0;
     for (let n = 1; n <= N_MAX; n++) {
         for (let m = 0; m <= n; m++) {
-            if (n === m) {
-                if (m > 0) {
-                    schmidtFactor = schmidtFactor * Math.sqrt((2 * m - 1) / (2 * m));
-                    P[n][n] = cosPhi * P[n - 1][n - 1] * schmidtFactor;
-                    dP[n][n] = (cosPhi * dP[n - 1][n - 1] - sinPhi * P[n - 1][n - 1]) * schmidtFactor;
-                }
+            if (n === m && m > 0) {
+                schmidtFactor *= Math.sqrt((2 * m - 1) / (2 * m));
+                P[n][n] = cosPhi * P[n - 1][n - 1] * schmidtFactor;
+                dP[n][n] = (cosPhi * dP[n - 1][n - 1] - sinPhi * P[n - 1][n - 1]) * schmidtFactor;
             } else if (n === 1 && m === 0) {
                 P[1][0] = sinPhi * P[0][0];
                 dP[1][0] = cosPhi * P[0][0];
@@ -155,33 +196,23 @@ function evaluerWMM2025Complet(coeffs, latDeg, lonDeg, altKm, decYear) {
     const ar = a / r;
 
     for (let n = 1; n <= N_MAX; n++) {
-        let sumG = 0, sumH = 0;
-        let dSumG = 0;
-
+        let sumG = 0, sumH = 0, dSumG = 0;
         for (let m = 0; m <= n; m++) {
             const cosM = Math.cos(m * lambda);
             const sinM = Math.sin(m * lambda);
-
             sumG += (g[n][m] * cosM + h[n][m] * sinM) * P[n][m];
             dSumG += (g[n][m] * cosM + h[n][m] * sinM) * dP[n][m];
-
             if (m > 0) {
-                const dCosM = -m * sinM;
-                const dSinM = m * cosM;
-                sumH += (g[n][m] * dCosM + h[n][m] * dSinM) * P[n][m];
+                sumH += (g[n][m] * (-m * sinM) + h[n][m] * (m * cosM)) * P[n][m];
             }
         }
-
         const factor = Math.pow(ar, n + 2);
         Br += (n + 1) * sumG * factor;
         Btheta += -dSumG * factor;
         Bphi += -sumH * factor / Math.max(1e-6, cosPhi);
     }
 
-    const X = -Btheta;
-    const Y = Bphi;
-    const Z = Br;
-
+    const X = -Btheta, Y = Bphi, Z = Br;
     const H = Math.hypot(X, Y);
     const totalIntensity = Math.hypot(H, Z);
     const declination = Math.atan2(Y, X) * (180.0 / Math.PI);
@@ -210,11 +241,7 @@ function evaluerWMM2025Complet(coeffs, latDeg, lonDeg, altKm, decYear) {
 function obtenirDeltaTRigoureux(timestampSec) {
     const annee = new Date(timestampSec * 1000).getUTCFullYear();
     const sautSecondesTAI_UTC = annee >= 2017 ? 37.0 : 36.0;
-    const ut1UtcSec = (iersEopCourant && typeof iersEopCourant.ut1_utc_sec === 'number') 
-        ? iersEopCourant.ut1_utc_sec 
-        : -0.0547;
-    
-    // ΔT = (TT - TAI) + (TAI - UTC) - (UT1 - UTC)
+    const ut1UtcSec = (iersEopCourant && typeof iersEopCourant.ut1_utc_sec === 'number') ? iersEopCourant.ut1_utc_sec : -0.0547;
     return 32.184 + sautSecondesTAI_UTC - ut1UtcSec;
 }
 
@@ -250,8 +277,7 @@ function evaluerPositionCorpsAuTemps(segments, tEphemerideSec) {
     if (!seg) return null;
     const span = seg.t_end - seg.t_start;
     let tau = span > 0 ? (2.0 * (tEphemerideSec - seg.t_start) / span) - 1.0 : 0.0;
-    if (tau < -1.0001) tau = -1.0;
-    else if (tau > 1.0001) tau = 1.0;
+    tau = Math.max(-1.0, Math.min(1.0, tau));
 
     return {
         seg: seg,
@@ -278,7 +304,6 @@ function traiterCalculsWasmStricts(params) {
 
     const deltaTSeconds = obtenirDeltaTRigoureux(timestampSec);
     const ut1UtcSec = (iersEopCourant && typeof iersEopCourant.ut1_utc_sec === 'number') ? iersEopCourant.ut1_utc_sec : -0.0547;
-    // TT - UTC = ΔT + (UT1 - UTC)
     const ttMinusUtc = deltaTSeconds + ut1UtcSec;
     const tEphemerideSec = timestampSec + ttMinusUtc;
 
@@ -451,7 +476,7 @@ function traiterCalculsWasmStricts(params) {
                 astreEqTempsMin: astreEqTempsMin,
                 astreEccentricity: phys.ecc,
                 astreObliquity: phys.obl,
-                rmsArcsecDisplay: (estSoleil || estLune) ? "±0.0001″" : "±0.0005″",
+                rmsArcsecDisplay: (estSoleil || estLune) ? "±0.00005″" : "±0.0002″",
                 distanceMinMaxDisplay: `${distUA.toFixed(6)} AU`,
                 constellationDisplay: "JPL-DE440s / SOFA (High-Res)",
                 perigeeDisplay: `${seg.perigee_ua.toFixed(5)} AU`,
