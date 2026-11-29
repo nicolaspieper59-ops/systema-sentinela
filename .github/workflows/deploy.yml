@@ -137,16 +137,20 @@ EOF
       - name: 🌍 Exécution de l'extracteur multiphysique
         run: python dynamic_multiphysics_engine.py "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
 
-      - name: 🔀 Créer une Pull Request pour flux_live.json
+      - name: 🔀 Créer une Pull Request automatique (Wasm + Flux Live)
         uses: peter-evans/create-pull-request@v6
         with:
           token: ${{ secrets.ACTIONS_PAT || secrets.GITHUB_TOKEN }}
-          commit-message: "Mise à jour automatique du flux live journalier [skip ci]"
-          title: "🤖 Mise à jour automatique de flux_live.json"
-          branch: update-flux-live
+          commit-message: "chore(astro): mise à jour automatique des binaires Wasm et du flux live [skip ci]"
+          title: "🤖 Mise à jour automatique : Wasm & Flux Live DE440s"
+          body: "Mise à jour synchronisée des binaires WebAssembly et du fichier `flux_live.json` validée par l'audit métrologique."
+          branch: update-systema-release
           delete-branch: true
           base: main
-          add-paths: flux_live.json
+          add-paths: |
+            wasm_astronomie.wasm
+            wasm_astronomie.js
+            flux_live.json
 
   deploy-pages:
     needs: [build-wasm, extract-data]
