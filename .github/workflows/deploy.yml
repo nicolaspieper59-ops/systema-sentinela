@@ -53,24 +53,31 @@ jobs:
 
       - name: 📂 Préparation de la bibliothèque SOFA C / ERFA
         run: |
-          if [ ! -d "lib/sofa/src" ]; then
-            mkdir -p lib/sofa/src
-            git clone --depth 1 --branch v2.0.1.1 https://github.com/liberfa/erfa.git lib/sofa_repo
-            cp -r lib/sofa_repo/src/* lib/sofa/src/
-            rm -rf lib/sofa_repo
-            # Génération des en-têtes de compatibilité SOFA
+          rm -rf lib/sofa
+          mkdir -p lib/sofa/src
+          GIT_TERMINAL_PROMPT=0 git clone --depth 1 --branch v2.0.1.1 https://github.com/liberfa/erfa.git lib/sofa_repo || \
+          GIT_TERMINAL_PROMPT=0 git clone --depth 1 https://github.com/liberfa/erfa.git lib/sofa_repo
+          cp -r lib/sofa_repo/src/* lib/sofa/src/
+          rm -rf lib/sofa_repo
+
+          if [ -f "lib/sofa/src/erfa.h" ]; then
             cat << 'EOF' > lib/sofa/src/sofa.h
-            #include "erfa.h"
-            #define iauObl06 eraObl06
-            #define iauGst06a eraGst06a
-            #define iauAb eraAb
-            #define iauRefco eraRefco
-            #define iauC2t06a eraC2t06a
-            #define iauC2i06a eraC2i06a
-            #define iauEo06a eraEo06a
-            #define iauEra00 eraEra00
-            #define iauLd eraLd
-            EOF
+#include "erfa.h"
+#define iauObl06 eraObl06
+#define iauGst06a eraGst06a
+#define iauAb eraAb
+#define iauRefco eraRefco
+#define iauC2t06a eraC2t06a
+#define iauC2i06a eraC2i06a
+#define iauEo06a eraEo06a
+#define iauEra00 eraEra00
+#define iauLd eraLd
+EOF
+          fi
+
+          if [ -f "lib/sofa/src/erfam.h" ]; then
+            echo '#include "erfam.h"' > lib/sofa/src/sofam.h
+          else
             touch lib/sofa/src/sofam.h
           fi
 
