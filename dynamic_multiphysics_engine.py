@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 
 import argparse
@@ -8,6 +7,7 @@ import time
 import os
 import traceback
 import datetime
+import urllib.request
 import numpy as np
 
 try:
@@ -19,7 +19,7 @@ except ImportError:
 CORPS_MAP = {
     "SOLEIL": ["sun", 10],
     "LUNE": ["moon", 301],
-    "TERRE": ["earth", 399],
+    "TERRE": [399, "earth"],
     "MERCURE": ["mercury barycenter", "mercury", 1],
     "VENUS": ["venus barycenter", "venus", 2],
     "MARS": ["mars barycenter", "mars", 4],
@@ -66,8 +66,30 @@ UA_KM = 149597870.7
 LUNE_DIST_MOYENNE_KM = 384400.0
 
 def extraire_donnees_iers_finals(fichier_path="finals2000A.all"):
+    url_iers = "https://datacenter.iers.org/data/latest/finals2000A.all"
+    
+    besoin_telechargement = True
+    if os.path.exists(fichier_path):
+        age_fichier = time.time() - os.path.getmtime(fichier_path)
+        if age_fichier < 86400:
+            besoin_telechargement = False
+
+    if besoin_telechargement:
+        try:
+            print(f"[IERS] Téléchargement des derniers paramètres EOP depuis {url_iers}...", file=sys.stderr)
+            req = urllib.request.Request(
+                url_iers, 
+                headers={'User-Agent': 'SystemaSentinela-AstrometryEngine/1.0'}
+            )
+            with urllib.request.urlopen(req, timeout=10) as response, open(fichier_path, 'wb') as out_file:
+                out_file.write(response.read())
+            print("[IERS] Fichier finals2000A.all mis à jour avec succès.", file=sys.stderr)
+        except Exception as e:
+            print(f"[WARN IERS] Échec du téléchargement en ligne ({e}). Utilisation du fichier local existant ou repli rigoureux.", file=sys.stderr)
+
     if not os.path.exists(fichier_path):
         return {"xp_arcsec": 0.05, "yp_arcsec": 0.12, "ut1_utc_sec": -0.0547}
+
     xp, yp, ut1_utc = 0.05, 0.12, -0.0547
     try:
         with open(fichier_path, 'r', encoding='utf-8') as f:
@@ -190,7 +212,7 @@ def generer_ephemerides(lat, lon, alt, nb_jours, bsp_path, fichier_sortie):
         ts = load.timescale()
 
     eph = load(bsp_path)
-    earth = obtenir_astre(eph, ["earth", 399, "earth barycenter", 3])
+    earth = obtenir_astre(eph, [399, "earth"])
     sun_target = obtenir_astre(eph, ["sun", 10])
     observer_topo = earth + wgs84.latlon(lat, lon, elevation_m=alt)
 
@@ -217,13 +239,11 @@ def generer_ephemerides(lat, lon, alt, nb_jours, bsp_path, fichier_sortie):
         data_output[nom_corps] = segments
 
     eop_data = extraire_donnees_iers_finals()
-    
-    # Définition de la version en minuscules pour l'audit et la validation
     corps_lower = {k.lower(): v for k, v in data_output.items()}
 
     resultat_global = {
         "ALMANACH": {
-            "generateur": "Systema Sentinela DE440s Kernel High-Res (Rigorous v20.0 - Max Precision)",
+            "generateur": "Systema Sentinela DE440s Kernel High-Res (Rigorous v20.1 - Geocentric 399 Fixed)",
             "date_creation_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
             "epoch_utc_ms": int(time.time() * 1000),
             "fenetre_jours": int(nb_jours),
