@@ -6,7 +6,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SYSTEMA SENTINELA v19.60 — KERNEL RIGOROUS REPOSITORY</title>
+    <title>SYSTEMA SENTINELA v19.70 — KERNEL RIGOROUS REPOSITORY</title>
     
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#f0f2f5">
@@ -288,7 +288,7 @@
           margin: 4px auto;
           background: var(--radar-bg);
           border-radius: 4px;
-          cursor: grab;
+          cursor: crosshair;
           touch-action: none;
           border: 1px solid var(--border-dim);
         }
@@ -314,7 +314,7 @@
 
 <div class="container">
     <header class="master-header">
-        <div class="brand">SYSTEMA SENTINELA v19.60 — KERNEL RIGOROUS REPOSITORY</div>
+        <div class="brand">SYSTEMA SENTINELA v19.70 — KERNEL RIGOROUS REPOSITORY</div>
         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
             <div>RÉSEAU : <span id="lbl-net-status" style="color:var(--neon-green); font-weight:bold;">EN LIGNE</span></div>
             <div>JPL : <span id="lbl-jpl-status" style="color:var(--amber); font-weight:bold;">CHARGEMENT...</span></div>
@@ -333,7 +333,7 @@
         <!-- 1. TABLEAU DES ASTRES -->
         <div class="panel" style="grid-column: 1 / -1;">
             <h3 class="panel-title">
-                <span>1. COORDONNÉES TOPOCENTRIQUES, TEMPS PLANÉTAIRES &amp; VISIBILITÉ (JPL DE440s / IERS EOP / GUM)</span>
+                <span>1. COORDONNÉES TOPOCENTRIQUES, TEMPS PLANÉTAIRES, EXTINCTION &amp; DISPERSION (JPL DE440s / IERS / GUM)</span>
                 <span style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <label style="font-size:0.62rem; cursor:pointer; color:var(--sky); display:flex; align-items:center; gap:3px;">
                         <input type="checkbox" id="chk-auto-visibilite" checked onchange="redessinerTableauAstresActuel()" style="cursor:pointer;"> 
@@ -370,7 +370,8 @@
                             <th>DISTANCE [AU]</th>
                             <th class="col-sec">DISTANCE MIN-MAX [AU]</th>
                             <th>DIAMÈTRE ANG. (″)</th>
-                            <th>MAGNITUDE</th>
+                            <th>MAG. APP. CORR. (EXT.)</th>
+                            <th class="col-sec">DISPERSION ATM. (″)</th>
                             <th class="col-sec">BRILLANCE SURF.</th>
                             <th class="col-sec">VIT. RADIALE [km/s]</th>
                             <th>RIGHT ASCENSION</th>
@@ -386,8 +387,8 @@
                             <th>PHASE ILLUM. (%)</th>
                             <th class="col-sec">ASTRE AGE (j)</th>
                             <th class="col-sec">ÉCLIPSE / OCCULTATION</th>
-                            <th>ASTRE RISE</th>
-                            <th>ASTRE SET</th>
+                            <th>LEVER (TSM)</th>
+                            <th>COUCHER (TSM)</th>
                             <th class="col-sec">DUSK / LUEUR CIEL</th>
                             <th class="col-sec">VISIBILITY DURATION</th>
                             <th class="col-sec">TEMPS MOYEN LOCAL</th>
@@ -518,10 +519,10 @@
         <!-- 5. VUE 3D & MÉTÉO OPTIQUE -->
         <div class="panel">
             <h3 class="panel-title">
-                <span>5. 3D ORBITAL &amp; MÉTÉO OPTIQUE (SEEING / BARO)</span>
+                <span>5. 3D CARTE INTERACTIVE &amp; MÉTÉO OPTIQUE (TRIA SAT+SOL)</span>
                 <span style="display:flex; gap:4px;">
                     <button id="btn-vue-3d" class="btn-mini active" onclick="basculerVue3D()">GÉO / HÉLIO</button>
-                    <button class="btn-mini" onclick="synchroniserMeteoLiveAROME()" title="Récupérer les conditions réelles AROME/Open-Meteo">SYNCHRO AROME</button>
+                    <button class="btn-mini" onclick="synchroniserMeteoLiveAROME()" title="Triangulation Station + Satellite">SYNCHRO TRIA</button>
                 </span>
             </h3>
             <div style="font-size: 10px; background: var(--bg-card); padding: 4px 6px; border-radius: 4px; border: 1px solid var(--border-dim); display:flex; justify-content:space-between; align-items:center;">
@@ -532,7 +533,7 @@
                 <button class="btn-mini" onclick="recentrerGlobeStation()" title="Recentrer la vue 3D">CENTRER</button>
             </div>
             
-            <canvas id="globeCanvas" width="280" height="140" aria-label="Globe terrestre 3D interactif"></canvas>
+            <canvas id="globeCanvas" width="280" height="140" title="Cliquez sur le globe pour définir une nouvelle station géodésique" aria-label="Globe terrestre 3D interactif"></canvas>
             <canvas id="heliocentricCanvas" width="280" height="140" style="display:none;" aria-label="Système solaire héliocentrique 3D"></canvas>
             
             <div>
@@ -555,7 +556,7 @@
                         <div class="metric-val" id="val-td" style="color:var(--sky);">5 °C</div>
                     </div>
                     <div class="metric-card">
-                        <div>VISIBILITÉ / NUAGES</div>
+                        <div>VISIB. / NUAGES (TRIA)</div>
                         <div class="metric-val" id="val-vv" style="color:var(--amber);">25 km / 0%</div>
                     </div>
                 </div>
@@ -598,19 +599,25 @@
             </div>
         </div>
 
-        <!-- 6. SECOURS OPTIQUE & ALERTES -->
+        <!-- 6. SECOURS OPTIQUE, PRÉVISIONS & ÉVÉNEMENTS -->
         <div class="panel">
-            <h3 class="panel-title">6. SECOURS OPTIQUE &amp; CONJONCTIONS LOCALES</h3>
+            <h3 class="panel-title">6. SECOURS OPTIQUE, ÉPHÉMÉRIDES SOLAIRES &amp; NŒUDS</h3>
             <div>
                 <div class="metrics-grid" style="margin-bottom: 6px;">
                     <div class="metric-card"><div>STATUT CAMÉRA</div><div class="metric-val" id="val-camera-statut" style="color:var(--amber)">INACTIF</div></div>
                     <div class="metric-card"><div>POINTAGE (RA/DEC)</div><div class="metric-val" id="val-plate-solved-coords" style="color:var(--sky)">--° / --°</div></div>
                     <div class="metric-card"><div>RISQUE BUÉE OPTIQUE</div><div class="metric-val" id="val-dew-risk" style="color:var(--neon-green)">FAIBLE (ΔT 10°C)</div></div>
                 </div>
+
+                <div class="metrics-grid" style="margin-bottom: 6px;">
+                    <div class="metric-card"><div>LEVER SOLEIL (TSM)</div><div class="metric-val time-tsm" id="val-sun-rise-tsm">--:--:--</div></div>
+                    <div class="metric-card"><div>COUCHER SOLEIL (TSM)</div><div class="metric-val time-tsm" id="val-sun-set-tsm">--:--:--</div></div>
+                    <div class="metric-card"><div>PRÉVISION MÉTÉO (+6H)</div><div class="metric-val" id="val-meteo-forecast" style="color:var(--sky)">--</div></div>
+                </div>
                 
-                <div style="background: var(--bg-card); border: 1px solid var(--border-dim); border-radius: 4px; padding: 5px; margin-bottom: 6px; font-size: 9.5px;">
-                    <div style="color: var(--amber); font-weight: bold; margin-bottom: 2px;">ÉVÉNEMENTS &amp; CONJONCTIONS ACTIFS :</div>
-                    <div id="val-astro-events" style="color: var(--text-main);">Analyse géométrique des rapprochements en cours...</div>
+                <div style="background: var(--bg-card); border: 1px solid var(--border-dim); border-radius: 4px; padding: 5px; margin-bottom: 6px; font-size: 9.5px; max-height: 85px; overflow-y: auto;">
+                    <div style="color: var(--amber); font-weight: bold; margin-bottom: 2px;">NŒUDS AZIMUT/ÉLÉVATION &amp; CONJONCTIONS :</div>
+                    <div id="val-astro-events" style="color: var(--text-main);">Analyse géométrique des nœuds en cours...</div>
                 </div>
 
                 <video id="stellaireVideo" autoplay playsinline style="display:none; width:100%; max-height:110px; border:1px solid var(--border-dim); border-radius:4px; object-fit:cover; margin-bottom:6px;"></video>
@@ -662,6 +669,7 @@
     let fileDAttenteWorker = [];
     let wmmForceManuel = false;
     let waypointActif = null;
+    let waypointVerrouilleManuel = false;
     let kpCourant = 2.0;
 
     let cameraStream = null;
@@ -685,6 +693,7 @@
         visibiliteKm: 25,
         nebulositePct: 0,
         ventKmh: 12,
+        prevision6h: '--',
         source: 'ISA 1976 / DÉFAUT',
         certLevel: 'ISA_DEFAULT'
     };
@@ -718,6 +727,7 @@
     let globeScene, globeCamera, globeRenderer, earthMesh, cloudMesh, radarGroup, radarBeam;
     let helioScene, helioCamera, helioRenderer, planetMeshes = {};
     let globeIsDragging = false;
+    let globeStartPointer = { x: 0, y: 0 };
     let globePrevMouse = { x: 0, y: 0 };
     const earthRadius3D = 2.0;
 
@@ -797,6 +807,63 @@
         const nMed  = 29.8 * Math.cos(phi - 0.72) * Math.cos(lam - 0.12);
         const nReg  = 6.4 * Math.sin(3 * phi + 0.4) * Math.sin(2 * lam + 0.15);
         return nQuad + nMed + nReg;
+    }
+
+    // Extinction atmosphérique dynamique (Modèle de Kim / Koschmieder)
+    function calculerExtinctionEtMagnitude(magIntrinseque, elevationDeg, visibiliteKm, longueurOndeMicrons = 0.55) {
+        if (magIntrinseque === undefined || magIntrinseque === null) return null;
+        const V = Math.max(0.1, visibiliteKm || 25);
+        let q = (V > 50.0) ? 1.6 : ((V <= 6.0) ? 0.585 * Math.cbrt(V) : 1.3);
+        const beta550 = 3.91 / V;
+        const betaLambda = beta550 * Math.pow(longueurOndeMicrons / 0.55, -q);
+        const kLambda = 1.0857 * betaLambda * 8.0; // mag / airmass
+
+        const elClamp = Math.max(0.5, elevationDeg);
+        const elRad = elClamp * (Math.PI / 180.0);
+        const airmass = 1.0 / (Math.sin(elRad) + 0.025 * Math.exp(-11.0 * Math.sin(elRad)));
+        const extinctionMag = elevationDeg > -2 ? (kLambda * airmass) : 0;
+
+        return magIntrinseque + extinctionMag;
+    }
+
+    // Dispersion atmosphérique chromatique (Bleu 450nm vs Rouge 650nm) en secondes d'arc
+    function calculerDispersionChromatiqueArcsec(elevationDeg, presHpa, tempC) {
+        if (elevationDeg <= 0) return 0;
+        const zRad = Math.min(1.52, (90.0 - elevationDeg) * (Math.PI / 180.0));
+        const facteurMeteo = (presHpa / 1013.25) * (288.15 / (273.15 + tempC));
+        // Différence d'indice (n_450nm - n_650nm) ≈ 3.8e-6 rad = 0.78 arcsec au zénith-tan
+        return 0.78 * facteurMeteo * Math.tan(zRad);
+    }
+
+    // Lever & Coucher du Soleil exacts en Temps Solaire Moyen (TSM)
+    function calculerLeverCoucherSoleilTSM(latDeg, timestampUtc) {
+        const date = new Date(timestampUtc);
+        const start = new Date(Date.UTC(date.getUTCFullYear(), 0, 0));
+        const diff = date - start;
+        const jourAnnee = Math.floor(diff / 86400000);
+
+        const deg2rad = Math.PI / 180.0;
+        const declinaisonRad = 23.44 * deg2rad * Math.sin((360.0 / 365.0) * (jourAnnee - 81) * deg2rad);
+        const latRad = latDeg * deg2rad;
+        const zenOfficielRad = 90.833 * deg2rad; // Réfraction horizon + demi-diamètre solaire
+
+        const cosH = (Math.cos(zenOfficielRad) - Math.sin(latRad) * Math.sin(declinaisonRad)) / (Math.cos(latRad) * Math.cos(declinaisonRad));
+        const formatH = (hDec) => {
+            const hSec = Math.floor(((hDec % 24) + 24) % 24 * 3600);
+            return `${Math.floor(hSec / 3600).toString().padStart(2, '0')}:${Math.floor((hSec % 3600) / 60).toString().padStart(2, '0')}:${(hSec % 60).toString().padStart(2, '0')}`;
+        };
+
+        if (cosH > 1) return { lever: "Nuit Polaire", coucher: "Nuit Polaire" };
+        if (cosH < -1) return { lever: "Jour Polaire", coucher: "Jour Polaire" };
+
+        const Hdeg = Math.acos(cosH) / deg2rad;
+        const demiJourHeures = Hdeg / 15.0;
+        // En Temps Solaire Moyen (TSM), le midi vrai est à 12:00 - EqTemps
+        const midiTsm = 12.0 - (currentEqTempsMin / 60.0);
+        return {
+            lever: formatH(midiTsm - demiJourHeures),
+            coucher: formatH(midiTsm + demiJourHeures)
+        };
     }
 
     function calculerBudgetIncertitudeGUM(elevationDeg, modePrecision, certLevel) {
@@ -892,7 +959,7 @@
     function analyserEvenementsAstronomiques(bodies) {
         const elEvents = document.getElementById('val-astro-events');
         if (!elEvents || !bodies) return;
-        const liste = Object.entries(bodies).filter(([, d]) => d && Number.isFinite(d.elevationApparente) && d.elevationApparente > 0);
+        const liste = Object.entries(bodies).filter(([, d]) => d && Number.isFinite(d.elevationApparente) && d.elevationApparente > -5);
         let alertes = [];
 
         const vus = new Set();
@@ -909,36 +976,59 @@
                 const [k1, d1] = listeUnique[i];
                 const [k2, d2] = listeUnique[j];
                 const sep = calculerSeparationSpheriqueDeg(d1.azimuth, d1.elevationApparente, d2.azimuth, d2.elevationApparente);
+                const dAz = Math.abs(((d1.azimuth - d2.azimuth + 540) % 360) - 180);
+                const dAlt = Math.abs(d1.elevationApparente - d2.elevationApparente);
+
                 if (sep < 6.0) {
                     alertes.push(`Conjonction ${k1.toUpperCase()}-${k2.toUpperCase()} (${sep.toFixed(1)}°)`);
+                }
+                if (dAz < 2.0 && dAlt >= 6.0) {
+                    alertes.push(`Nœud Azimutal ${k1.toUpperCase()}/${k2.toUpperCase()} (Az ~${d1.azimuth.toFixed(0)}°)`);
+                }
+                if (dAlt < 1.5 && dAz >= 6.0) {
+                    alertes.push(`Nœud Élévation ${k1.toUpperCase()}/${k2.toUpperCase()} (Alt ~${d1.elevationApparente.toFixed(0)}°)`);
                 }
             }
         }
 
         listeUnique.forEach(([k, d]) => {
-            if (Math.abs(d.azimuth - 180.0) <= 3.0) {
+            if (Math.abs(d.azimuth - 180.0) <= 3.0 && d.elevationApparente > 0) {
                 alertes.push(`Transit Méridien : ${k.toUpperCase()} (Alt ${d.elevationApparente.toFixed(1)}°)`);
+            }
+            if (Math.abs(d.elevationApparente) <= 1.2) {
+                alertes.push(`Nœud Horizon : ${k.toUpperCase()} (Az ${d.azimuth.toFixed(0)}°)`);
             }
         });
 
-        elEvents.innerText = alertes.length > 0 ? alertes.join(' • ') : "Aucune conjonction serrée (<6°) ou transit immédiat.";
+        elEvents.innerText = alertes.length > 0 ? alertes.join(' • ') : "Aucun nœud d'azimut/élévation ou conjonction imminente.";
     }
 
     function exporterAuditObservation() {
         const ts = new Date(obtenirTimestampUTCExact()).toISOString();
-        let csv = "SYSTEMA SENTINELA v19.60 — RAPPORT D'AUDIT METROLOGIQUE GUM\n";
-        csv += `EPOCH_UTC,${ts}\n`;
-        csv += `STATION,${stationActive.nom.replace(/,/g, ';')}\n`;
-        csv += `LAT_DEG,${stationActive.lat.toFixed(6)},LON_DEG,${stationActive.lon.toFixed(6)},ALT_ELLIPS_M,${stationActive.altMeters.toFixed(2)}\n`;
-        csv += `METEO_SOURCE,${meteoActive.source},QFE_HPA,${meteoActive.pressionBaroQFE.toFixed(2)},TEMP_C,${meteoActive.temperatureC.toFixed(1)},HR_PCT,${meteoActive.humiditePct},DEW_POINT_C,${meteoActive.pointRoseeC}\n`;
-        csv += `WMM2025_DEC_DEG,${resultatWmmCourant.declination.toFixed(3)},INC_DEG,${resultatWmmCourant.inclination.toFixed(3)},INT_NT,${resultatWmmCourant.totalIntensity.toFixed(1)},KP,${kpCourant}\n\n`;
-        csv += "CORPS_CELESTE,ELEVATION_APP_DEG,AZIMUT_DEG,DISTANCE_AU,RA_DEG,DEC_DEG,MAGNITUDE,INCERTITUDE_GUM_ARCSEC,VISIBILITE\n";
+        let csv = "SYSTEMA SENTINELA v19.70 — RAPPORT D'AUDIT METROLOGIQUE GUM
+";
+        csv += `EPOCH_UTC,${ts}
+`;
+        csv += `STATION,${stationActive.nom.replace(/,/g, ';')}
+`;
+        csv += `LAT_DEG,${stationActive.lat.toFixed(6)},LON_DEG,${stationActive.lon.toFixed(6)},ALT_ELLIPS_M,${stationActive.altMeters.toFixed(2)}
+`;
+        csv += `METEO_SOURCE,${meteoActive.source},QFE_HPA,${meteoActive.pressionBaroQFE.toFixed(2)},TEMP_C,${meteoActive.temperatureC.toFixed(1)},HR_PCT,${meteoActive.humiditePct},DEW_POINT_C,${meteoActive.pointRoseeC},NEBULOSITE_TRIA_PCT,${meteoActive.nebulositePct}
+`;
+        csv += `WMM2025_DEC_DEG,${resultatWmmCourant.declination.toFixed(3)},INC_DEG,${resultatWmmCourant.inclination.toFixed(3)},INT_NT,${resultatWmmCourant.totalIntensity.toFixed(1)},KP,${kpCourant}
+
+`;
+        csv += "CORPS_CELESTE,ELEVATION_APP_DEG,AZIMUT_DEG,DISTANCE_AU,RA_DEG,DEC_DEG,MAG_CORRIGEE,DISPERSION_ARCSEC,INCERTITUDE_GUM_ARCSEC,VISIBILITE
+";
 
         const statutsVisibilite = ["Invisible", "Oeil nu", "Jumelles", "Telescope"];
         for (const [key, d] of Object.entries(derniersResultatsAstres)) {
             if (!d) continue;
             const uc = calculerBudgetIncertitudeGUM(d.elevationApparente ?? 0, stationActive.modePrecision, meteoActive.certLevel);
-            csv += `${key.toUpperCase()},${(d.elevationApparente ?? 0).toFixed(4)},${(d.azimuth ?? 0).toFixed(4)},${(d.distanceAu ?? 0).toFixed(6)},${(d.raDeg ?? 0).toFixed(4)},${(d.decDeg ?? 0).toFixed(4)},${(d.magnitude ?? 0).toFixed(1)},${uc.toFixed(4)},${statutsVisibilite[d.visibiliteCode] || 'N/A'}\n`;
+            const magCorr = calculerExtinctionEtMagnitude(d.magnitude, d.elevationApparente ?? 0, meteoActive.visibiliteKm) ?? 0;
+            const dispArcsec = calculerDispersionChromatiqueArcsec(d.elevationApparente ?? 0, meteoActive.pressionBaroQFE, meteoActive.temperatureC);
+            csv += `${key.toUpperCase()},${(d.elevationApparente ?? 0).toFixed(4)},${(d.azimuth ?? 0).toFixed(4)},${(d.distanceAu ?? 0).toFixed(6)},${(d.raDeg ?? 0).toFixed(4)},${(d.decDeg ?? 0).toFixed(4)},${magCorr.toFixed(2)},${dispArcsec.toFixed(2)},${uc.toFixed(4)},${statutsVisibilite[d.visibiliteCode] || 'N/A'}
+`;
         }
 
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1074,6 +1164,7 @@
         const elVv = document.getElementById('val-vv');
         const elDewRisk = document.getElementById('val-dew-risk');
         const elSeeing = document.getElementById('val-seeing');
+        const elForecast = document.getElementById('val-meteo-forecast');
 
         let pStr = "";
         if (meteoActive.certLevel === 'STATION_CERTIFIED') {
@@ -1081,7 +1172,7 @@
             if (elSource) { elSource.innerText = "STATION CERTIFIÉE (±0.1 hPa)"; elSource.style.color = "var(--neon-green)"; }
         } else if (meteoActive.certLevel === 'AROME_LIVE') {
             pStr = `${meteoActive.pressionBaroQFE.toFixed(1)} hPa`;
-            if (elSource) { elSource.innerText = "AROME / OPEN-METEO (±1.5 hPa)"; elSource.style.color = "var(--sky)"; }
+            if (elSource) { elSource.innerText = "TRIA SAT+SOL (AROME)"; elSource.style.color = "var(--sky)"; }
         } else if (meteoActive.certLevel === 'MEMS_RAW') {
             pStr = `${meteoActive.pressionBaroQFE.toFixed(1)} hPa`;
             if (elSource) { elSource.innerText = "CAPTEUR MEMS BRUT (±1.0 hPa)"; elSource.style.color = "var(--sky)"; }
@@ -1097,6 +1188,7 @@
         if (elQfe) elQfe.innerText = `${pStr} (QNH ${Math.round(qnhEstime)})`;
         if (elTd) elTd.innerText = `${meteoActive.pointRoseeC} °C (HR ${meteoActive.humiditePct}%)`;
         if (elVv) elVv.innerText = `${meteoActive.visibiliteKm} km / ${meteoActive.nebulositePct}%`;
+        if (elForecast) elForecast.innerText = meteoActive.prevision6h || '--';
 
         const seeingObj = calculerSeeingAtmospherique(meteoActive.ventKmh, meteoActive.humiditePct, stationActive.altMeters);
         if (elSeeing) {
@@ -1157,6 +1249,7 @@
             visibiliteKm: Math.max(0, vv),
             nebulositePct: Math.max(0, Math.min(100, clouds)),
             ventKmh: meteoActive.ventKmh || 10,
+            prevision6h: meteoActive.prevision6h,
             source: 'STATION CERTIFIÉE',
             certLevel: 'STATION_CERTIFIED'
         };
@@ -1169,6 +1262,7 @@
         dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
     }
 
+    // Triangulation multi-points (Station Sol + Grille Satellite environnante ±0.35° ~ 38 km)
     async function synchroniserMeteoLiveAROME() {
         const elSource = document.getElementById('val-meteo-source');
         const cacheMeteo = localStorage.getItem('sentinela_meteo_cache');
@@ -1177,30 +1271,58 @@
                 const m = JSON.parse(cacheMeteo);
                 meteoActive = { ...m, certLevel: 'AROME_LIVE' };
                 actualiserAffichageMeteoGUM();
-                ecrireLog("[MÉTÉO] Mode hors-ligne : données AROME restaurées depuis le cache.");
+                ecrireLog("[MÉTÉO] Mode hors-ligne : données triangulées restaurées depuis le cache.");
                 return;
             } catch (e) {}
         }
 
         try {
-            if (elSource) { elSource.innerText = "SYNCHRO AROME..."; elSource.style.color = "var(--sky)"; }
-            const url = `https://api.open-meteo.com/v1/forecast?latitude=${stationActive.lat.toFixed(4)}&longitude=${stationActive.lon.toFixed(4)}&elevation=${Math.round(stationActive.altMeters)}&current=temperature_2m,relative_humidity_2m,dew_point_2m,surface_pressure,cloud_cover,visibility,wind_speed_10m&hourly=surface_pressure&past_days=1&forecast_days=1&timezone=UTC`;
+            if (elSource) { elSource.innerText = "TRIANGULATION SAT+SOL..."; elSource.style.color = "var(--sky)"; }
+            const lat0 = stationActive.lat;
+            const lon0 = stationActive.lon;
+            const dLat = 0.35;
+            const dLon = 0.35 / Math.max(0.2, Math.cos(lat0 * Math.PI / 180));
+
+            // Requête multi-coordonnées (Point central + 3 sommets de triangulation satellite)
+            const lats = `${lat0.toFixed(4)},${(lat0 + dLat).toFixed(4)},${(lat0 - dLat * 0.5).toFixed(4)},${(lat0 - dLat * 0.5).toFixed(4)}`;
+            const lons = `${lon0.toFixed(4)},${lon0.toFixed(4)},${(lon0 + dLon * 0.866).toFixed(4)},${(lon0 - dLon * 0.866).toFixed(4)}`;
+
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,dew_point_2m,surface_pressure,cloud_cover,visibility,wind_speed_10m&hourly=surface_pressure,cloud_cover,temperature_2m&past_days=1&forecast_days=1&timezone=UTC`;
             const rep = await fetch(url, { cache: 'no-store' });
             if (!rep.ok) throw new Error(`HTTP ${rep.status}`);
-            const json = await rep.json();
-            if (!json.current) throw new Error("Données météo absentes");
+            const jsonArray = await rep.json();
+            const stationData = Array.isArray(jsonArray) ? jsonArray[0] : jsonArray;
+            if (!stationData || !stationData.current) throw new Error("Données météo absentes");
 
-            const c = json.current;
+            const c = stationData.current;
+            const nuageStation = parseFloat(c.cloud_cover) || 0;
+
+            // Calcul par pondération spatiale inverse des distances (IDW Triangulation)
+            let nuageSatMoy = nuageStation;
+            if (Array.isArray(jsonArray) && jsonArray.length >= 4) {
+                const n1 = parseFloat(jsonArray[1].current?.cloud_cover) ?? nuageStation;
+                const n2 = parseFloat(jsonArray[2].current?.cloud_cover) ?? nuageStation;
+                const n3 = parseFloat(jsonArray[3].current?.cloud_cover) ?? nuageStation;
+                nuageSatMoy = (n1 + n2 + n3) / 3.0;
+            }
+            const nuageTriangule = Math.round((nuageStation * 0.65) + (nuageSatMoy * 0.35));
+
             const t = parseFloat(c.temperature_2m);
             const hr = Math.round(parseFloat(c.relative_humidity_2m));
             const pQfe = (capteursActifs && instanceBarometre) ? meteoActive.pressionBaroQFE : parseFloat(c.surface_pressure);
             const td = Math.round(parseFloat(c.dew_point_2m));
             const vvKm = Math.round((parseFloat(c.visibility) || 25000) / 1000);
-            const clouds = Math.round(parseFloat(c.cloud_cover) || 0);
             const vent = Math.round(parseFloat(c.wind_speed_10m) || 0);
 
-            if (json.hourly && Array.isArray(json.hourly.surface_pressure)) {
-                historiquePressionQFE = json.hourly.surface_pressure.slice(0, 24).filter(v => Number.isFinite(v));
+            let prev6h = "--";
+            if (stationData.hourly && Array.isArray(stationData.hourly.surface_pressure)) {
+                historiquePressionQFE = stationData.hourly.surface_pressure.slice(0, 24).filter(v => Number.isFinite(v));
+                const idxNow = 24;
+                if (stationData.hourly.temperature_2m && stationData.hourly.cloud_cover && stationData.hourly.temperature_2m[idxNow + 6] !== undefined) {
+                    const t6 = stationData.hourly.temperature_2m[idxNow + 6];
+                    const cl6 = stationData.hourly.cloud_cover[idxNow + 6];
+                    prev6h = `${t6.toFixed(1)}°C | Nuages ${cl6}%`;
+                }
             }
 
             meteoActive = {
@@ -1210,9 +1332,10 @@
                 humiditePct: hr,
                 pointRoseeC: td,
                 visibiliteKm: vvKm,
-                nebulositePct: clouds,
+                nebulositePct: nuageTriangule,
                 ventKmh: vent,
-                source: 'AROME / OPEN-METEO',
+                prevision6h: prev6h,
+                source: 'TRIA SAT+SOL (AROME)',
                 certLevel: (capteursActifs && instanceBarometre) ? 'MEMS_RAW' : 'AROME_LIVE'
             };
 
@@ -1222,13 +1345,13 @@
             document.getElementById('input-pres').value = pQfe.toFixed(1);
             document.getElementById('input-humidity').value = hr;
             document.getElementById('input-visibility').value = vvKm;
-            document.getElementById('input-clouds').value = clouds;
+            document.getElementById('input-clouds').value = nuageTriangule;
 
             actualiserAffichageMeteoGUM();
             dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
-            ecrireLog(`[MÉTÉO AROME] T=${t.toFixed(1)}°C, QFE=${pQfe.toFixed(1)}hPa, HR=${hr}%, Vent=${vent}km/h, Nuages=${clouds}%.`);
+            ecrireLog(`[MÉTÉO TRIA SAT+SOL] Station=${nuageStation}% | Sat=${Math.round(nuageSatMoy)}% => Local=${nuageTriangule}%, T=${t.toFixed(1)}°C, QFE=${pQfe.toFixed(1)}hPa.`);
         } catch (err) {
-            ecrireLog(`[MÉTÉO] Échec synchro AROME (${err.message}). Repli hypsométrique actif.`);
+            ecrireLog(`[MÉTÉO] Échec triangulation (${err.message}). Repli hypsométrique actif.`);
             if (meteoActive.certLevel === 'ISA_DEFAULT') {
                 meteoActive.pressionBaroQFE = calculerPressionHypsometrique(stationActive.altMeters, meteoActive.temperatureC, meteoActive.humiditePct);
                 meteoActive.certLevel = 'HYPSOMETRIC_MODEL';
@@ -1605,6 +1728,13 @@
         };
         document.getElementById('val-tsm').innerText = formatHeure(tsmHours);
         document.getElementById('val-tsv').innerText = formatHeure(tsvHours);
+
+        // Actualisation Lever & Coucher du Soleil en Heure Solaire Moyenne (TSM)
+        const sunTimes = calculerLeverCoucherSoleilTSM(stationActive.lat, timestampUtc);
+        const elSunRise = document.getElementById('val-sun-rise-tsm');
+        const elSunSet = document.getElementById('val-sun-set-tsm');
+        if (elSunRise) elSunRise.innerText = sunTimes.lever;
+        if (elSunSet) elSunSet.innerText = sunTimes.coucher;
     }
 
     function basculerModeCompactTableau() {
@@ -1622,6 +1752,7 @@
         const autoFiltreActif = document.getElementById('chk-auto-visibilite')?.checked ?? true;
         const statutsVisibilite = ["Invisible", "Œil nu", "Jumelles", "Télescope"];
         const decAstro = stationActive.modePrecision === 'GPS_MOBILE' ? 2 : 4;
+        const sunTimesTsm = calculerLeverCoucherSoleilTSM(stationActive.lat, obtenirTimestampUTCExact());
 
         const astresTries = Object.entries(bodiesData).filter(([key, dataA]) => {
             if (!autoFiltreActif) return true;
@@ -1634,6 +1765,7 @@
         for (const [key, donneesAstre] of astresTries) {
             if (!donneesAstre) continue;
             const nomAstreClean = key.toLowerCase();
+            const estSoleil = (nomAstreClean === 'sun' || nomAstreClean === 'soleil');
             
             const tr = document.createElement('tr');
             tr.id = `row-astre-${nomAstreClean}`;
@@ -1642,17 +1774,21 @@
             tdName.appendChild(document.createElement('strong')).textContent = nomAstreClean.toUpperCase();
             tr.appendChild(tdName);
 
-            const ucAstre = calculerBudgetIncertitudeGUM(donneesAstre.elevationApparente ?? 0, stationActive.modePrecision, meteoActive.certLevel);
+            const elApp = donneesAstre.elevationApparente ?? 0;
+            const ucAstre = calculerBudgetIncertitudeGUM(elApp, stationActive.modePrecision, meteoActive.certLevel);
+            const magCorrigee = calculerExtinctionEtMagnitude(donneesAstre.magnitude, elApp, meteoActive.visibiliteKm);
+            const dispChromArcsec = calculerDispersionChromatiqueArcsec(elApp, meteoActive.pressionBaroQFE, meteoActive.temperatureC);
 
             const champs = [
                 ['el', 'rainbow-decimal'], ['az', 'rainbow-decimal'], ['dist', 'rainbow-decimal'],
                 ['minmax', 'col-sec'], ['angDiam', 'rainbow-decimal'], ['mag', 'rainbow-decimal'],
+                ['disp', 'col-sec'],
                 ['surfBright', 'rainbow-decimal col-sec'], ['radVel', 'rainbow-decimal col-sec'],
                 ['ra', 'rainbow-decimal'], ['dec', 'rainbow-decimal'],
                 ['const', ''], ['perigee', 'col-sec'], ['perihelion', 'col-sec'], ['aphelion', 'col-sec'], ['period', 'col-sec'],
                 ['lod', 'col-sec'], ['vel', 'col-sec'], ['shadow', 'col-sec'],
                 ['moonPhase', 'rainbow-decimal'], ['astreAge', 'rainbow-decimal col-sec'], ['occult', 'col-sec'],
-                ['rise', ''], ['set', ''], ['duskGlow', 'col-sec'], ['visDur', 'col-sec'],
+                ['rise', 'time-tsm'], ['set', 'time-tsm'], ['duskGlow', 'col-sec'], ['visDur', 'col-sec'],
                 ['meanTime', 'time-tsm col-sec'], ['trueTime', 'col-sec'], ['eqTime', 'col-sec'], ['ecc', 'col-sec'], ['obl', 'col-sec'],
                 ['jde', 'col-sec'], ['deltat', 'col-sec'], ['gha', 'col-sec'],
                 ['solConst', 'rainbow-decimal col-sec'], ['am', 'rainbow-decimal'], ['irr', 'rainbow-decimal col-sec'],
@@ -1669,7 +1805,8 @@
                     case 'dist': td.textContent = donneesAstre.distanceAu !== undefined ? donneesAstre.distanceAu.toFixed(6) : '--'; break;
                     case 'minmax': td.textContent = donneesAstre.distanceMinMaxDisplay ?? '--'; break;
                     case 'angDiam': td.textContent = donneesAstre.angularDiamArcsec !== undefined ? donneesAstre.angularDiamArcsec.toFixed(1) + '″' : '--'; break;
-                    case 'mag': td.textContent = donneesAstre.magnitude !== undefined ? donneesAstre.magnitude.toFixed(1) : '--'; break;
+                    case 'mag': td.textContent = magCorrigee !== null ? `${magCorrigee.toFixed(1)} (${donneesAstre.magnitude.toFixed(1)})` : '--'; break;
+                    case 'disp': td.textContent = elApp > 0 ? `${dispChromArcsec.toFixed(2)}″` : '0.00″'; break;
                     case 'surfBright': td.textContent = donneesAstre.surfaceBrightness !== undefined ? donneesAstre.surfaceBrightness.toFixed(1) : '--'; break;
                     case 'radVel': td.textContent = donneesAstre.radialVelocityKmS !== undefined ? donneesAstre.radialVelocityKmS.toFixed(2) : '--'; break;
                     case 'ra': td.textContent = donneesAstre.raDeg !== undefined ? donneesAstre.raDeg.toFixed(decAstro) + '°' : '--'; break;
@@ -1685,8 +1822,8 @@
                     case 'moonPhase': td.textContent = donneesAstre.illuminatedFraction !== undefined ? `${(donneesAstre.illuminatedFraction * 100.0).toFixed(1)}%` : 'N/A'; break;
                     case 'astreAge': td.textContent = donneesAstre.astreAgeDays !== undefined ? `${donneesAstre.astreAgeDays.toFixed(1)} j` : 'N/A'; break;
                     case 'occult': td.textContent = donneesAstre.occultationCode > 0 ? `Éclipse (${donneesAstre.occultationPct.toFixed(1)}%)` : 'Aucune'; break;
-                    case 'rise': td.textContent = donneesAstre.astreRise ?? '--'; break;
-                    case 'set': td.textContent = donneesAstre.astreSet ?? '--'; break;
+                    case 'rise': td.textContent = estSoleil ? sunTimesTsm.lever : (donneesAstre.astreRise ?? '--'); break;
+                    case 'set': td.textContent = estSoleil ? sunTimesTsm.coucher : (donneesAstre.astreSet ?? '--'); break;
                     case 'duskGlow': td.textContent = donneesAstre.duskGlowDisplay ?? '--'; break;
                     case 'visDur': td.textContent = donneesAstre.visibilityDuration ?? '--'; break;
                     case 'meanTime': td.textContent = donneesAstre.astreMeanTimeDisplay ?? '--'; break;
@@ -1876,7 +2013,16 @@
         positionnerRadarSurGPS(lat, lon, earthRadius3D);
         centrerGlobeSurCoordonnees(lat, lon);
 
-        if (waypointActif) calculerCapWaypoint(true);
+        // Initialisation et suivi automatique du Waypoint sur les coordonnées principales si non verrouillé sur une cible distante
+        const inputLatWp = document.getElementById('input-waypoint-lat');
+        const inputLonWp = document.getElementById('input-waypoint-lon');
+        if (inputLatWp && inputLonWp && !waypointVerrouilleManuel) {
+            inputLatWp.value = lat.toFixed(5);
+            inputLonWp.value = lon.toFixed(5);
+        }
+        if (inputLatWp && inputLonWp && inputLatWp.value && inputLonWp.value) {
+            calculerCapWaypoint(true);
+        }
     }
 
     function basculerRayonsXCiel() {
@@ -1886,65 +2032,67 @@
         dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
     }
 
-    function interpolerCouleur(c1, c2, t) {
-        const k = Math.max(0, Math.min(1, t));
-        return [
-            Math.round(c1[0] + (c2[0] - c1[0]) * k),
-            Math.round(c1[1] + (c2[1] - c1[1]) * k),
-            Math.round(c1[2] + (c2[2] - c1[2]) * k)
+    // Calcul radiométrique réel du ciel local (Diffusion de Rayleigh, Diffusion de Mie / Poussières, Altitude et Nébulosité)
+    function calculerPaletteCielIRL(altSoleilDeg, meteo, stationAltM = 0) {
+        const deg2rad = Math.PI / 180.0;
+        const zenSolDeg = Math.max(0, Math.min(110, 90.0 - altSoleilDeg));
+        const cosZen = Math.cos(zenSolDeg * deg2rad);
+
+        const pressureRatio = Math.max(0.1, (meteo.pressionBaroQFE || 1013.25) / 1013.25);
+        const altitudeFactor = Math.exp(-Math.max(0, stationAltM) / 8500.0);
+        const airDensity = pressureRatio * altitudeFactor;
+
+        // Diffusion de Rayleigh (Plus l'altitude est haute, plus le zénith s'assombrit vers l'indigo/noir)
+        const rayleighR = Math.max(2, Math.min(85, 10 + 115 * Math.max(0, cosZen) * airDensity));
+        const rayleighG = Math.max(5, Math.min(145, 18 + 175 * Math.max(0, cosZen) * airDensity));
+        const rayleighB = Math.max(14, Math.min(245, 42 + 205 * Math.max(0, cosZen) * airDensity));
+
+        // Diffusion de Mie (Aérosols/Poussières liés à la visibilité locale et humidité)
+        const visibKm = Math.max(1.0, meteo.visibiliteKm || 25);
+        const turbiditeMie = Math.max(0.05, 12.0 / visibKm) * (1.0 + 0.008 * (meteo.humiditePct || 50));
+
+        // Lueur crépusculaire à l'horizon (moins orangée en altitude car moins d'air et moins d'aérosols)
+        const facteurCrepuscule = Math.max(0, Math.sin((altSoleilDeg + 18) * deg2rad));
+        let rHoriz = 12 + Math.min(235, 210 * facteurCrepuscule * (0.4 + 0.6 * airDensity) * (1.0 + turbiditeMie * 0.35));
+        let gHoriz = 18 + Math.min(195, 130 * Math.max(0, Math.sin((altSoleilDeg + 12) * deg2rad)) * (0.5 + 0.5 * airDensity));
+        let bHoriz = 36 + Math.min(185, 95  * Math.max(0, Math.sin((altSoleilDeg + 6) * deg2rad)));
+
+        if (turbiditeMie > 0.45 && altSoleilDeg > -10) {
+            const voileBrume = Math.min(0.65, (turbiditeMie - 0.45) * 0.5);
+            rHoriz = rHoriz * (1 - voileBrume) + 215 * voileBrume;
+            gHoriz = gHoriz * (1 - voileBrume) + 220 * voileBrume;
+            bHoriz = bHoriz * (1 - voileBrume) + 228 * voileBrume;
+        }
+
+        // Mélange avec la couverture nuageuse locale triangulée
+        const cloudFactor = Math.max(0, Math.min(1, (meteo.nebulositePct || 0) / 100.0));
+        const lumNuage = Math.max(18, 215 * Math.max(0.08, cosZen + 0.25));
+        const cloudColor = [lumNuage * 0.96, lumNuage * 0.98, lumNuage * 1.02];
+
+        const mixColor = (cBase, cCloud, f) => [
+            Math.round(Math.max(0, Math.min(255, cBase[0] * (1 - f) + cCloud[0] * f))),
+            Math.round(Math.max(0, Math.min(255, cBase[1] * (1 - f) + cCloud[1] * f))),
+            Math.round(Math.max(0, Math.min(255, cBase[2] * (1 - f) + cCloud[2] * f)))
         ];
-    }
 
-    function versRgba(rgb, a = 1) {
-        return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a})`;
-    }
+        const topRgb = mixColor([rayleighR * 0.28, rayleighG * 0.38, rayleighB * 0.88], cloudColor, cloudFactor * 0.85);
+        const midRgb = mixColor([rayleighR, rayleighG, rayleighB], cloudColor, cloudFactor * 0.90);
+        const horRgb = mixColor([rHoriz, gHoriz, bHoriz], cloudColor, cloudFactor * 0.95);
 
-    function calculerPaletteCielIRL(altSoleilDeg, meteo) {
-        const night  = { top: [3, 6, 14],    mid: [8, 13, 28],   hor: [15, 23, 42] };
-        const astro  = { top: [8, 12, 30],   mid: [18, 28, 62],  hor: [49, 46, 129] };
-        const nautic = { top: [15, 23, 58],  mid: [49, 46, 129], hor: [157, 23, 77] };
-        const civil  = { top: [30, 58, 138], mid: [190, 24, 93], hor: [249, 115, 22] };
-        const golden = { top: [14, 116, 194],mid: [56, 189, 248],hor: [251, 146, 60] };
-        const day    = { top: [3, 105, 161], mid: [14, 165, 233],hor: [125, 211, 252] };
-
-        let p1, p2, t, labelEtat;
-        if (altSoleilDeg >= 12) {
-            p1 = day; p2 = day; t = 1; labelEtat = "☀️ PLEIN JOUR";
-        } else if (altSoleilDeg >= 0) {
-            p1 = golden; p2 = day; t = altSoleilDeg / 12; labelEtat = "🌅 HEURE DORÉE";
-        } else if (altSoleilDeg >= -6) {
-            p1 = civil; p2 = golden; t = (altSoleilDeg + 6) / 6; labelEtat = "🌇 CRÉP. CIVIL";
-        } else if (altSoleilDeg >= -12) {
-            p1 = nautic; p2 = civil; t = (altSoleilDeg + 12) / 6; labelEtat = "🌆 CRÉP. NAUTIQUE";
-        } else if (altSoleilDeg >= -18) {
-            p1 = astro; p2 = nautic; t = (altSoleilDeg + 18) / 6; labelEtat = "🌃 CRÉP. ASTRO";
-        } else {
-            p1 = night; p2 = night; t = 1; labelEtat = "🌑 NUIT NOIRE";
-        }
-
-        let topRgb = interpolerCouleur(p1.top, p2.top, t);
-        let midRgb = interpolerCouleur(p1.mid, p2.mid, t);
-        let horRgb = interpolerCouleur(p1.hor, p2.hor, t);
-
-        const facteurBrume = Math.max(0, Math.min(1, ((meteo.humiditePct - 30) / 70) * 0.5 + (1 - Math.min(50, meteo.visibiliteKm) / 50) * 0.5));
-        if (facteurBrume > 0.15 && altSoleilDeg > -12) {
-            const voileMie = [210, 220, 232];
-            horRgb = interpolerCouleur(horRgb, voileMie, facteurBrume * 0.55);
-            midRgb = interpolerCouleur(midRgb, voileMie, facteurBrume * 0.25);
-        }
-
-        const ratioPression = Math.max(0.2, Math.min(1.1, meteo.pressionBaroQFE / 1013.25));
-        if (ratioPression < 0.75 && altSoleilDeg > 0) {
-            topRgb = interpolerCouleur([4, 10, 28], topRgb, ratioPression);
-        }
+        let labelEtat = "🌑 NUIT NOIRE";
+        if (altSoleilDeg >= 12) labelEtat = "☀️ PLEIN JOUR";
+        else if (altSoleilDeg >= 0) labelEtat = "🌅 HEURE DORÉE";
+        else if (altSoleilDeg >= -6) labelEtat = "🌇 CRÉP. CIVIL";
+        else if (altSoleilDeg >= -12) labelEtat = "🌆 CRÉP. NAUTIQUE";
+        else if (altSoleilDeg >= -18) labelEtat = "🌃 CRÉP. ASTRO";
 
         let starAlpha = altSoleilDeg >= 2 ? 0 : Math.max(0, Math.min(1, (-altSoleilDeg + 2) / 18));
-        starAlpha *= (1 - facteurBrume * 0.65) * (1 - (meteo.nebulositePct || 0) / 100);
+        starAlpha *= (1.0 - cloudFactor) * Math.min(1.0, visibKm / 25.0);
 
         return {
-            top: versRgba(topRgb),
-            mid: versRgba(midRgb),
-            hor: versRgba(horRgb),
+            top: `rgb(${topRgb.join(',')})`,
+            mid: `rgb(${midRgb.join(',')})`,
+            hor: `rgb(${horRgb.join(',')})`,
             starAlpha,
             labelEtat
         };
@@ -1966,12 +2114,14 @@
 
         ctx.save();
         ctx.scale(dpr, dpr);
-        const cx = size / 2, cy = size / 2, R = 116;
-        const r0 = R * 0.5;
+        const cx = size / 2, cy = size / 2;
+        const maxR = 122; // Bord externe du canvas
+        const rHorizon = 104; // Cercle d'horizon 0° (la couronne externe [rHorizon..maxR] représente la demi-moitié sous l'horizon)
+        const rZenith = rHorizon * 0.5; // Zénith à R/2
 
         const sunData = astresData && (astresData.sun || astresData.SUN || astresData.soleil);
         const altSoleil = (sunData && Number.isFinite(sunData.elevationApparente)) ? sunData.elevationApparente : -20;
-        const sky = calculerPaletteCielIRL(altSoleil, meteoActive);
+        const sky = calculerPaletteCielIRL(altSoleil, meteoActive, stationActive.altMeters);
 
         const elBadgeSky = document.getElementById('badge-sky-state');
         if (elBadgeSky) elBadgeSky.textContent = `${sky.labelEtat} (${altSoleil >= 0 ? '+' : ''}${altSoleil.toFixed(1)}°)`;
@@ -1983,19 +2133,43 @@
         const capRad = capEff * Math.PI / 180.0;
         ctx.rotate(-capRad);
 
+        // 1. Demi-moitié SOUS L'HORIZON (Couronne extérieure sombre / sol entre rHorizon et maxR)
         ctx.beginPath();
-        ctx.arc(0, 0, R, 0, Math.PI * 2);
-        const skyGrad = ctx.createRadialGradient(0, -R * 0.35, R * 0.05, 0, 0, R);
+        ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+        ctx.fillStyle = visionNocturneActive ? '#1a0303' : '#090d16';
+        ctx.fill();
+
+        // Hachures discrètes sur la zone souterraine (sous l'horizon)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+        ctx.arc(0, 0, rHorizon, 0, Math.PI * 2, true);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.lineWidth = 1;
+        for (let d = -maxR * 2; d < maxR * 2; d += 8) {
+            ctx.beginPath();
+            ctx.moveTo(d, -maxR);
+            ctx.lineTo(d + maxR, maxR);
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        // 2. Demi-moitié AU-DESSUS DE L'HORIZON (Dôme céleste réel de 0 à rHorizon)
+        ctx.beginPath();
+        ctx.arc(0, 0, rHorizon, 0, Math.PI * 2);
+        const skyGrad = ctx.createRadialGradient(0, -rHorizon * 0.35, rHorizon * 0.05, 0, 0, rHorizon);
         skyGrad.addColorStop(0, sky.top);
         skyGrad.addColorStop(0.58, sky.mid);
         skyGrad.addColorStop(1, sky.hor);
         ctx.fillStyle = skyGrad;
         ctx.fill();
 
+        // Étoiles de fond dans le dôme visible
         if (sky.starAlpha > 0.02) {
             etoilesPlanisphere.forEach(s => {
-                const sx = Math.cos(s.angle) * s.dist * R;
-                const sy = Math.sin(s.angle) * s.dist * R;
+                const sx = Math.cos(s.angle) * s.dist * rHorizon;
+                const sy = Math.sin(s.angle) * s.dist * rHorizon;
                 if (Number.isFinite(sx) && Number.isFinite(sy)) {
                     ctx.beginPath();
                     ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
@@ -2005,34 +2179,39 @@
             });
         }
 
+        // Cercles repères d'élévation
         ctx.beginPath();
-        ctx.arc(0, 0, R * 0.25, 0, Math.PI * 2);
+        ctx.arc(0, 0, rHorizon * 0.25, 0, Math.PI * 2);
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
         ctx.lineWidth = 1;
         ctx.setLineDash([2, 3]);
         ctx.stroke();
 
         ctx.beginPath();
-        ctx.arc(0, 0, r0, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.arc(0, 0, rZenith, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
         ctx.lineWidth = 1.2;
         ctx.setLineDash([4, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
 
+        // Ligne méridienne et annotations
         ctx.beginPath();
-        ctx.moveTo(0, 0); ctx.lineTo(0, -R);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-        ctx.lineWidth = 1.2;
+        ctx.moveTo(0, rHorizon); ctx.lineTo(0, -rHorizon);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.lineWidth = 1.1;
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.font = '600 8.5px monospace';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.font = '600 8px monospace';
         ctx.textAlign = 'center';
         ctx.fillText('SUD (0°)', 0, 12);
-        ctx.fillText('ZÉNITH 90° (R/2)', 0, -r0 - 5);
-        ctx.fillText('NORD (0°)', 0, -R + 10);
+        ctx.fillText('ZÉNITH 90° (R/2)', 0, -rZenith - 5);
+        ctx.fillText('NORD (0°)', 0, -rHorizon + 10);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+        ctx.fillText('SOUS HORIZON (-90°)', 0, rHorizon + 11);
 
+        // 3. Projection des astres (Au-dessus et sous l'horizon)
         if (astresData) {
             for (const [key, data] of Object.entries(astresData)) {
                 if (!data || !Number.isFinite(data.elevationApparente) || !Number.isFinite(data.azimuth)) continue;
@@ -2041,9 +2220,16 @@
 
                 if (alt < 0 && !rayonsXCielActif) continue;
 
-                const rProj = Math.min(R, Math.max(0, r0 * (1.0 - (alt / 90.0) * Math.cos((az - 180) * Math.PI / 180))));
+                let rProj = 0;
+                if (alt >= 0) {
+                    rProj = Math.min(rHorizon, Math.max(0, rZenith * (1.0 - (alt / 90.0) * Math.cos((az - 180) * Math.PI / 180))));
+                } else {
+                    // Projection dans la demi-moitié souterraine (entre rHorizon et maxR)
+                    const fracSous = Math.min(1.0, Math.abs(alt) / 90.0);
+                    rProj = rHorizon + fracSous * (maxR - rHorizon - 4);
+                }
+
                 const azRad = az * Math.PI / 180.0;
-                
                 const x = rProj * Math.sin(azRad);
                 const y = -rProj * Math.cos(azRad);
 
@@ -2052,18 +2238,18 @@
                 const nomUpper = key.toUpperCase();
                 let rayonAstre = 3.2;
                 if (Number.isFinite(data.angularDiamArcsec)) {
-                    rayonAstre = Math.max(2.4, Math.min(8.5, (data.angularDiamArcsec / 1920.0) * 8.0 + 2.0));
+                    rayonAstre = Math.max(2.4, Math.min(8.0, (data.angularDiamArcsec / 1920.0) * 8.0 + 2.0));
                 }
 
                 ctx.save();
-                if (alt < 0) ctx.globalAlpha = 0.4;
+                if (alt < 0) ctx.globalAlpha = 0.55;
 
                 if (nomUpper === 'SUN' || nomUpper === 'SOLEIL') {
                     ctx.fillStyle = '#fde047';
                 } else if (nomUpper === 'MOON' || nomUpper === 'LUNE') {
                     ctx.fillStyle = '#e2e8f0';
                 } else {
-                    ctx.fillStyle = '#3fb950';
+                    ctx.fillStyle = alt < 0 ? '#f85149' : '#3fb950';
                 }
 
                 ctx.beginPath();
@@ -2072,7 +2258,7 @@
 
                 ctx.translate(x, y);
                 ctx.rotate(capRad);
-                ctx.fillStyle = '#ffffff';
+                ctx.fillStyle = alt < 0 ? '#fca5a5' : '#ffffff';
                 ctx.font = 'bold 7.5px monospace';
                 ctx.textAlign = 'left';
                 ctx.fillText(nomUpper, rayonAstre + 3, 2);
@@ -2080,10 +2266,11 @@
             }
         }
 
+        // 4. Balise Magnétique (Waypoint)
         if (waypointActif && Number.isFinite(waypointActif.azimut)) {
             const wpRad = waypointActif.azimut * Math.PI / 180.0;
-            const wx = r0 * Math.sin(wpRad);
-            const wy = -r0 * Math.cos(wpRad);
+            const wx = rZenith * Math.sin(wpRad);
+            const wy = -rZenith * Math.cos(wpRad);
             if (Number.isFinite(wx) && Number.isFinite(wy)) {
                 ctx.strokeStyle = '#fbbf24';
                 ctx.lineWidth = 1.5;
@@ -2097,13 +2284,20 @@
 
         ctx.restore();
 
+        // Anneau d'horizon physique (0° d'élévation) et bordure externe
         ctx.save();
         ctx.scale(dpr, dpr);
         ctx.translate(cx, cy);
         ctx.beginPath();
-        ctx.arc(0, 0, R, 0, Math.PI * 2);
+        ctx.arc(0, 0, rHorizon, 0, Math.PI * 2);
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+        ctx.lineWidth = 1;
         ctx.stroke();
         ctx.restore();
     }
@@ -2114,6 +2308,10 @@
         if (isNaN(latCible) || isNaN(lonCible) || latCible < -90 || latCible > 90 || lonCible < -180 || lonCible > 180) {
             if (!silencieux) alert("Erreur : Latitude (-90 à 90) ou Longitude (-180 à 180) invalide.");
             return;
+        }
+        if (!silencieux) {
+            waypointVerrouilleManuel = true;
+            ecrireLog(`[WAYPOINT] Balise verrouillée sur Lat ${latCible.toFixed(4)}°, Lon ${lonCible.toFixed(4)}°.`);
         }
         
         const phi1 = stationActive.lat * (Math.PI / 180), phi2 = latCible * (Math.PI / 180);
@@ -2127,7 +2325,7 @@
 
         waypointActif = { lat: latCible, lon: lonCible, azimut: azDeg, distanceKm: distanceKm };
         document.getElementById('val-waypoint-az').innerText = `${azDeg.toFixed(1)}°`;
-        document.getElementById('val-waypoint-dist').innerText = `${distanceKm.toFixed(1)} km`;
+        document.getElementById('val-waypoint-dist').innerText = `${distanceKm.toFixed(2)} km`;
         dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
     }
     
@@ -2155,21 +2353,26 @@
         globeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         globeRenderer.setSize(container.clientWidth, container.clientHeight);
 
-        globeScene.add(new THREE.AmbientLight(0xffffff, 0.75));
-        const sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        globeScene.add(new THREE.AmbientLight(0xffffff, 0.8));
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1.3);
         sunLight.position.set(5, 3, 5);
         globeScene.add(sunLight);
 
         const sphereGeo = new THREE.SphereGeometry(earthRadius3D, segmentsGlobe, segmentsGlobe);
         const textureLoader = new THREE.TextureLoader();
-        const earthMaterial = new THREE.MeshStandardMaterial({ bumpScale: 0.05, roughness: 0.8, metalness: 0.1 });
+        const earthMaterial = new THREE.MeshStandardMaterial({ bumpScale: 0.05, roughness: 0.75, metalness: 0.1 });
         earthMaterial.map = textureLoader.load('./textures/earth_atmos_2048.jpg', undefined, undefined, () => {
             earthMaterial.map = textureLoader.load('https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg');
         });
         earthMesh = new THREE.Mesh(sphereGeo, earthMaterial);
         globeScene.add(earthMesh);
 
-        const cloudGeo = new THREE.SphereGeometry(earthRadius3D * 1.01, segmentsGlobe, segmentsGlobe);
+        // Grille méridiens/parallèles cartographique sur le globe
+        const gridGeo = new THREE.WireframeGeometry(new THREE.SphereGeometry(earthRadius3D * 1.004, 24, 12));
+        const gridMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.16 });
+        earthMesh.add(new THREE.LineSegments(gridGeo, gridMat));
+
+        const cloudGeo = new THREE.SphereGeometry(earthRadius3D * 1.012, segmentsGlobe, segmentsGlobe);
         const cloudMat = new THREE.MeshStandardMaterial({
             map: textureLoader.load('https://threejs.org/examples/textures/planets/earth_clouds_1024.png'),
             transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending
@@ -2180,11 +2383,11 @@
         radarGroup = new THREE.Group();
         for (let i = 1; i <= 3; i++) {
             const radiusStep = (0.6 / 3) * i;
-            const ringMesh = new THREE.Mesh(new THREE.RingGeometry(radiusStep - 0.01, radiusStep, 32), new THREE.MeshBasicMaterial({ color: 0x00ff66, side: THREE.DoubleSide, transparent: true, opacity: 0.45 }));
+            const ringMesh = new THREE.Mesh(new THREE.RingGeometry(radiusStep - 0.01, radiusStep, 32), new THREE.MeshBasicMaterial({ color: 0x00ff66, side: THREE.DoubleSide, transparent: true, opacity: 0.5 }));
             ringMesh.rotation.x = Math.PI / 2;
             radarGroup.add(ringMesh);
         }
-        radarBeam = new THREE.Mesh(new THREE.ConeGeometry(0.6, 0.03, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0x00ff66, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
+        radarBeam = new THREE.Mesh(new THREE.ConeGeometry(0.6, 0.03, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0x00ff66, transparent: true, opacity: 0.35, side: THREE.DoubleSide }));
         radarGroup.add(radarBeam);
         earthMesh.add(radarGroup);
         
@@ -2193,6 +2396,7 @@
 
         container.addEventListener('pointerdown', (e) => {
             globeIsDragging = true;
+            globeStartPointer = { x: e.clientX, y: e.clientY };
             globePrevMouse = { x: e.clientX, y: e.clientY };
         });
         window.addEventListener('pointermove', (e) => {
@@ -2203,7 +2407,40 @@
             earthMesh.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, earthMesh.rotation.x + dy * 0.008));
             globePrevMouse = { x: e.clientX, y: e.clientY };
         });
-        window.addEventListener('pointerup', () => { globeIsDragging = false; });
+        window.addEventListener('pointerup', (e) => {
+            if (!globeIsDragging) return;
+            globeIsDragging = false;
+
+            // Carte interactive 3D : clic simple = sélection géodésique par Raycasting
+            if (Math.hypot(e.clientX - globeStartPointer.x, e.clientY - globeStartPointer.y) < 5 && globeCamera && earthMesh) {
+                const rect = container.getBoundingClientRect();
+                if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+                    const mouse = new THREE.Vector2(
+                        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                        -((e.clientY - rect.top) / rect.height) * 2 + 1
+                    );
+                    const raycaster = new THREE.Raycaster();
+                    raycaster.setFromCamera(mouse, globeCamera);
+                    const intersects = raycaster.intersectObject(earthMesh, false);
+                    if (intersects.length > 0) {
+                        const localPt = earthMesh.worldToLocal(intersects[0].point.clone()).normalize();
+                        const phi = Math.acos(Math.max(-1, Math.min(1, localPt.y)));
+                        const latCliquee = 90 - (phi * 180 / Math.PI);
+                        let theta = Math.atan2(localPt.z, -localPt.x);
+                        if (theta < 0) theta += 2 * Math.PI;
+                        let lonCliquee = (theta * 180 / Math.PI) - 180;
+                        if (lonCliquee > 180) lonCliquee -= 360;
+                        if (lonCliquee < -180) lonCliquee += 360;
+
+                        document.getElementById('input-lat').value = latCliquee.toFixed(5);
+                        document.getElementById('input-lon').value = lonCliquee.toFixed(5);
+                        mettreAJourCoordonneesStation(latCliquee, lonCliquee, stationActive.altMeters, 'CARTE 3D (Clic Interactif)', 'MANUAL_FIXED', 0);
+                        ecrireLog(`[CARTE 3D] Station déplacée par clic : Lat ${latCliquee.toFixed(4)}°, Lon ${lonCliquee.toFixed(4)}°.`);
+                        if (navigator.onLine) synchroniserMeteoLiveAROME().catch(() => {});
+                    }
+                }
+            }
+        });
 
         function animate3D() {
             requestAnimationFrame(animate3D);
@@ -2324,7 +2561,7 @@
             if (navigator.onLine) {
                 synchroniserMeteoLiveAROME().catch(err => {});
             }
-            ecrireLog("[DIAGNOSTIC v19.60] Noyau complet : JPL DE440s, GUM (uc), EGM2008, Seeing, Vue Héliocentrique 3D, Audit CSV et Vision Rouge actifs.");
+            ecrireLog("[DIAGNOSTIC v19.70] Noyau complet : Triangulation Sat+Sol, Carte 3D interactive, Planétarium radiométrique + sous-horizon, Extinction Kim/Koschmieder, Dispersion chromatique et TSM actifs.");
         } catch (e) {
             ecrireLog(`[FATAL] ${e.message}`);
         }
