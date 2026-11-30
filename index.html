@@ -629,7 +629,6 @@
 <script src="three.min.js"></script>
 
 <script>
-    // --- GESTIONNAIRE GLOBAL D'ERREURS CRITIQUES ---
     window.addEventListener('error', (event) => {
         const banner = document.getElementById('app-error-banner');
         const msgEl = document.getElementById('error-message-text');
@@ -644,7 +643,6 @@
         if (typeof ecrireLog === 'function') ecrireLog(`[PROMESSE REJETÉE] ${event.reason}`);
     });
 
-    // --- ÉTAT GLOBAL & MÉTROLOGIE GUM ---
     let currentEqTempsMin = 0;
     let modeJourActif = true;
     let visionNocturneActive = false;
@@ -877,7 +875,6 @@
         elKp.style.color = (kpCourant >= 5 || prob >= 40) ? "var(--rose)" : "var(--neon-green)";
     }
 
-    // Calcul exact de la séparation angulaire sphérique (loi des cosinus / Vincenty)
     function calculerSeparationSpheriqueDeg(az1Deg, alt1Deg, az2Deg, alt2Deg) {
         const deg2rad = Math.PI / 180.0;
         const phi1 = alt1Deg * deg2rad, lam1 = az1Deg * deg2rad;
@@ -898,7 +895,6 @@
         const liste = Object.entries(bodies).filter(([, d]) => d && Number.isFinite(d.elevationApparente) && d.elevationApparente > 0);
         let alertes = [];
 
-        // Déduplication par objet résultat (évite double détection "sun"/"soleil")
         const vus = new Set();
         const listeUnique = [];
         for (const [k, d] of liste) {
@@ -1138,7 +1134,6 @@
             if (elTd) elTd.innerText = `${td} °C (Prévis.)`;
         }
     }
-
 
     function appliquerMeteoManuelleCertifiee() {
         const t = parseFloat(document.getElementById('input-temp').value.replace(',', '.'));
@@ -1511,18 +1506,6 @@
         }
     }
     
-    async function chargerFichierWMMDeSecours() {
-        try {
-            const basePath = window.location.pathname.substring(0, window.location.pathname.lastIndexOf('/') + 1);
-            const reponse = await fetch(window.location.origin + basePath + 'WMM2025.COF', { cache: 'no-store' });
-            if (!reponse.ok) throw new Error("WMM2025.COF introuvable.");
-            const texteCof = await reponse.text();
-            envoyerMessageWorkerSecurise({ type: 'LOAD_WMM_COF_TEXT', text: texteCof });
-        } catch (e) {
-            ecrireLog(`[WMM] Erreur : ${e.message}`);
-        }
-    }
-
     function envoyerDemandeCalculWorker() {
         if (!workerPret || !matriceJplLive || !wmmPret || requeteEnAttente) return;
         const timestampExact = obtenirTimestampUTCExact();
