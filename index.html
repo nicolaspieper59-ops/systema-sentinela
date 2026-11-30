@@ -1506,6 +1506,18 @@
         }
     }
     
+    async function chargerFichierWMMDeSecours() {
+        try {
+            const basePath = window.location.pathname.substring(0, window.location.pathname.lastIndexOf('/') + 1);
+            const reponse = await fetch(window.location.origin + basePath + 'WMM2025.COF', { cache: 'no-store' });
+            if (!reponse.ok) throw new Error("WMM2025.COF introuvable.");
+            const texteCof = await reponse.text();
+            envoyerMessageWorkerSecurise({ type: 'LOAD_WMM_COF_TEXT', text: texteCof });
+        } catch (e) {
+            ecrireLog(`[WMM] Erreur : ${e.message}`);
+        }
+    }
+
     function envoyerDemandeCalculWorker() {
         if (!workerPret || !matriceJplLive || !wmmPret || requeteEnAttente) return;
         const timestampExact = obtenirTimestampUTCExact();
@@ -1531,9 +1543,7 @@
         });
     }
 
-                            
-    
-function traiterMessageWorker(e) {
+    function traiterMessageWorker(e) {
         const data = e.data;
         if (!data) return;
         if (data.type === 'RESULTS_COMPUTE') {
