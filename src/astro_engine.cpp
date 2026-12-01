@@ -75,8 +75,8 @@ void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr
     }
     g_egm_loaded = true;
 }
-// Évaluation de Tchebychev par Clenshaw
-inline double evaluerChebyshev(const double* c, int degre, double x) {
+// Algorithme de Clenshaw pour l'évaluation des polynômes de Tchebychev
+inline double evaluerChebyshevC(const double* c, int degre, double x) {
     double b0 = 0.0, b1 = 0.0, b2 = 0.0;
     double twoX = 2.0 * x;
     for (int i = degre; i >= 1; --i) {
@@ -84,6 +84,45 @@ inline double evaluerChebyshev(const double* c, int degre, double x) {
         b0 = twoX * b1 - b2 + c[i];
     }
     return c[0] + x * b0 - b1;
+}
+
+// Correction des marées terrestres (IERS Conventions)
+extern "C" EMSCRIPTEN_KEEPALIVE
+void appliquerMareesTerrestres(
+    double latDeg, double lonDeg,
+    double moonX_km, double moonY_km, double moonZ_km,
+    double sunX_km, double sunY_km, double sunZ_km,
+    double* xObsM, double* yObsM, double* zObsM
+) {
+    if (!xObsM || !yObsM || !zObsM) return;
+    const double h2 = 0.6078, l2 = 0.0847;
+    const double GM_earth = 3.986004415e14, GM_moon = 4.9028e12, GM_sun = 1.32712440018e20;
+    
+    double phi = latDeg * (3.141592653589793 / 180.0);
+    double r0 = std::sqrt((*xObsM)*(*xObsM) + (*yObsM)*(*yObsM) + (*zObsM)*(*zObsM));
+    if (r0 < 1000.0) return;
+    double ux = (*xObsM)/r0, uy = (*yObsM)/r0, uz = (*zObsM)/r0;
+
+    auto appliquerTidal = [&](double cx, double cy, double cz, double gm) {
+        double rx = (cx * 1000.0) - *xObsM, ry = (cy * 1000.0) - *yObsM, rz = (cz * 1000.0) - *zObsM;
+        double dist = std::sqrt(rx*rx + ry*ry + rz*rz);
+        if (dist < 1.0) return;
+        double dx = rx/dist, dy = ry/dist, dz = rz/dist;
+        double d_geo = std::sqrt(cx*cx + cy*cy + cz*cz) * 1000.0;
+        double ratio = (gm / GM_earth) * std::pow(r0 / d_geo, 3);
+        double cosPsi = dx * ux + dy * uy + dz * uz;
+        double P2 = 3.0 * (cosPsi * cosPsi) - 1.0;
+        
+        double dr = r0 * ratio * (h2 * 0.5 * P2 + (h2 - 2.0 * l2) * cosPsi);
+        double dh = r0 * ratio * l2 * (3.0 * cosPsi);
+        
+        *xObsM += dr * ux + dh * (dx - cosPsi * ux);
+        *yObsM += dr * uy + dh * (dy - cosPsi * uy);
+        *zObsM += dr * uz + dh * (dz - cosPsi * uz);
+    };
+
+    appliquerTidal(moonX_km, moonY_km, moonZ_km, GM_moon);
+    appliquerTidal(sunX_km, sunY_km, sunZ_km, GM_sun);
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -465,6 +504,29 @@ void appliquerMareesTerrestres(
     // Application cumulative de l'attraction de la Lune et du Soleil
     calculerDeplacementTidal(moonX_km, moonY_km, moonZ_km, GM_moon);
     calculerDeplacementTidal(sunX_km, sunY_km, sunZ_km, GM_sun);
+}
+// Calcul du retard Shapiro (en secondes) pour un corps observé depuis la Terre
+double calculerRetardShapiro(double r1_km, double r2_km, double distanceObsSource_km) {
+    const double G = 6.67430e-11;
+    const double M_sun = 1.98847e-30;
+    const double c = 299792458.0;
+    
+    // Conversion des distances en mètres
+    double r1 = r1_km * 1000.0;
+    double r2 = r2_km * 1000.0;
+    double R  = distanceObsSource_km * 1000.0;
+    
+    // Paramètre PPN gamma = 1 (Relativité Générale)
+    double facteur = (2.0 * G * M_sun) / (c * c * c);
+    
+    // Protection contre les divisions par zéro ou valeurs négatives dans le log
+    double numerateur = r1 + r2 + R;
+    double denominateur = r1 + r2 - R;
+    
+    if (denominateur <= 0.0) return 0.0; // Sécurité géométrique
+    
+    double deltaT = facteur * std::log(numerateur / denominateur);
+    return deltaT; // Temps de retard en secondes
 }
 
 EMSCRIPTEN_KEEPALIVE
