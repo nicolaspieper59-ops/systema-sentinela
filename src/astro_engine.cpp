@@ -75,19 +75,17 @@ void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr
     }
     g_egm_loaded = true;
 }
-// Évaluation d'un polynôme de Tchebychev par l'algorithme de Clenshaw
+// Évaluation de Tchebychev par Clenshaw
 inline double evaluerChebyshev(const double* c, int degre, double x) {
     double b0 = 0.0, b1 = 0.0, b2 = 0.0;
     double twoX = 2.0 * x;
     for (int i = degre; i >= 1; --i) {
-        b2 = b1;
-        b1 = b0;
+        b2 = b1; b1 = b0;
         b0 = twoX * b1 - b2 + c[i];
     }
     return c[0] + x * b0 - b1;
 }
 
-// Fonction exportée pour calculer la position et vitesse d'un corps à un instant donné via ses coefficients
 EMSCRIPTEN_KEEPALIVE
 void evaluerSegmentTchebychev(
     double tSec, double tStart, double tEnd,
@@ -95,17 +93,15 @@ void evaluerSegmentTchebychev(
     const double* cvx, const double* cvy, const double* cvz,
     int degre, double* outPosVel
 ) {
-    // Normalisation du temps dans l'intervalle [-1, 1]
     double x = (2.0 * tSec - (tStart + tEnd)) / (tEnd - tStart);
     x = std::fmax(-1.0, std::fmin(1.0, x));
-
     outPosVel[0] = evaluerChebyshev(cx, degre, x);
     outPosVel[1] = evaluerChebyshev(cy, degre, x);
     outPosVel[2] = evaluerChebyshev(cz, degre, x);
     outPosVel[3] = evaluerChebyshev(cvx, degre, x);
     outPosVel[4] = evaluerChebyshev(cvy, degre, x);
     outPosVel[5] = evaluerChebyshev(cvz, degre, x);
-} 
+}
 
 EMSCRIPTEN_KEEPALIVE
 double calculerOndulationGeoideEGM(double latDeg, double lonDeg) {
@@ -403,6 +399,72 @@ void calculerDepuisECEF(
     }
 
     result->magnitudeApparente = magBruteAstre + (extinctionCoeff * std::fmax(0.0, result->airMass));
+}
+
+// Correction des marées terrestres (Solid Earth Tides - IERS)
+// Modifie directement les coordonnées ECEF de l'observateur (en mètres)
+EMSCRIPTEN_KEEPALIVE
+void appliquerMareesTerrestres(
+    double latDeg, double lonDeg, double altM,
+    double moonX_km, double moonY_km, double moonZ_km,
+    double sunX_km, double sunY_km, double sunZ_km,
+    double* xObsM, double* yObsM, double* zObsM
+) {
+    if (!xObsM || !yObsM || !zObsM) return;
+
+    // Constantes géodésiques et élastiques (Nombres de Love h2 et l2)
+    const double h2 = 0.6078;
+    const double l2 = 0.0847;
+    const double GM_earth = 3.986004415e14;
+    const double GM_moon  = 4.9028e12;
+    const double GM_sun   = 1.32712440018e20;
+
+    double phi = latDeg * DEG2RAD;
+    double lam = lonDeg * DEG2RAD;
+    double cosPhi = std::cos(phi), sinPhi = std::sin(phi);
+
+    double x0 = *xObsM;
+    double y0 = *yObsM;
+    double z0 = *zObsM;
+    double r0 = std::sqrt(x0 * x0 + y0 * y0 + z0 * z0);
+    if (r0 < 1000.0) return;
+
+    // Vecteur unitaire zénithal de la station
+    double ux = x0 / r0, uy = y0 / r0, uz = z0 / r0;
+
+    // Lambda interne pour accumuler l'effet gravitationnel tidal d'un corps perturbateur
+    auto calculerDeplacementTidal = [&](double cx_km, double cy_km, double cz_km, double gm_corps) {
+        double rx = (cx_km * 1000.0) - x0;
+        double ry = (cy_km * 1000.0) - y0;
+        double rz = (cz_km * 1000.0) - z0;
+        double distCorps = std::sqrt(rx * rx + ry * ry + rz * rz);
+        if (distCorps < 1.0) return;
+
+        // Vecteur unitaire pointant vers le corps
+        double dx = rx / distCorps, dy = ry / distCorps, dz = rz / distCorps;
+        double d_geocentrique = std::sqrt(cx_km * cx_km + cy_km * cy_km + cz_km * cz_km) * 1000.0;
+
+        // Facteur d'échelle de marée (rapport des masses et distance au cube)
+        double ratio = (gm_corps / GM_earth) * std::pow(r0 / d_geocentrique, 3);
+        double cosPsi = dx * ux + dy * uy + dz * uz; // Produit scalaire zénith-corps
+
+        // Potentiel de marée de degré 2
+        double P2 = 3.0 * (cosPsi * cosPsi) - 1.0;
+        double P2_prime = 3.0 * cosPsi;
+
+        // Déplacement radial (Dr) et horizontal (Dh)
+        double dr = r0 * ratio * (h2 * 0.5 * P2 + (h2 - 2.0 * l2) * cosPsi);
+        double dh = r0 * ratio * l2 * P2_prime;
+
+        // Application des incréments sur les coordonnées ECEF de la station
+        *xObsM += dr * ux + dh * (dx - cosPsi * ux);
+        *yObsM += dr * uy + dh * (dy - cosPsi * uy);
+        *zObsM += dr * uz + dh * (dz - cosPsi * uz);
+    };
+
+    // Application cumulative de l'attraction de la Lune et du Soleil
+    calculerDeplacementTidal(moonX_km, moonY_km, moonZ_km, GM_moon);
+    calculerDeplacementTidal(sunX_km, sunY_km, sunZ_km, GM_sun);
 }
 
 EMSCRIPTEN_KEEPALIVE
