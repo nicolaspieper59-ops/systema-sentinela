@@ -75,6 +75,37 @@ void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr
     }
     g_egm_loaded = true;
 }
+// Évaluation d'un polynôme de Tchebychev par l'algorithme de Clenshaw
+inline double evaluerChebyshev(const double* c, int degre, double x) {
+    double b0 = 0.0, b1 = 0.0, b2 = 0.0;
+    double twoX = 2.0 * x;
+    for (int i = degre; i >= 1; --i) {
+        b2 = b1;
+        b1 = b0;
+        b0 = twoX * b1 - b2 + c[i];
+    }
+    return c[0] + x * b0 - b1;
+}
+
+// Fonction exportée pour calculer la position et vitesse d'un corps à un instant donné via ses coefficients
+EMSCRIPTEN_KEEPALIVE
+void evaluerSegmentTchebychev(
+    double tSec, double tStart, double tEnd,
+    const double* cx, const double* cy, const double* cz,
+    const double* cvx, const double* cvy, const double* cvz,
+    int degre, double* outPosVel
+) {
+    // Normalisation du temps dans l'intervalle [-1, 1]
+    double x = (2.0 * tSec - (tStart + tEnd)) / (tEnd - tStart);
+    x = std::fmax(-1.0, std::fmin(1.0, x));
+
+    outPosVel[0] = evaluerChebyshev(cx, degre, x);
+    outPosVel[1] = evaluerChebyshev(cy, degre, x);
+    outPosVel[2] = evaluerChebyshev(cz, degre, x);
+    outPosVel[3] = evaluerChebyshev(cvx, degre, x);
+    outPosVel[4] = evaluerChebyshev(cvy, degre, x);
+    outPosVel[5] = evaluerChebyshev(cvz, degre, x);
+} 
 
 EMSCRIPTEN_KEEPALIVE
 double calculerOndulationGeoideEGM(double latDeg, double lonDeg) {
