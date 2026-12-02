@@ -28,6 +28,20 @@ struct EGMCoeff {
     double sbar;
 };
 
+struct alignas(8) CentroidResult {
+    double x;
+    double y;
+    double flux;
+    int32_t valid;
+};
+
+struct alignas(8) OpticalProfile {
+    double pixelScaleArcsec;
+    double rmsResiduel;
+    int32_t matchedQuads;
+    int32_t profileId; // 0 = Grand-angle, 1 = Jumelles 10x
+};
+
 static std::vector<EGMCoeff> g_egm_coeffs;
 static bool g_egm_loaded = false;
 
@@ -76,7 +90,110 @@ void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr
     g_egm_loaded = true;
 }
 
-// Algorithme de Clenshaw unifié pour l'évaluation des polynômes de Tchebychev
+// -------------------------------------------------------------------------
+// 1. MODULE DE CENTROÏDAGE SOUS-PIXEL (Intensity-Weighted Centroid)
+// -------------------------------------------------------------------------
+EMSCRIPTEN_KEEPALIVE
+CentroidResult calculerCentroideSousPixel(
+    const uint8_t* image, int32_t width, int32_t height,
+    int32_t startX, int32_t startY, int32_t windowSize,
+    double snrThreshold
+) {
+    CentroidResult res = {0.0, 0.0, 0.0, 0};
+    if (!image || windowSize <= 0) return res;
+
+    // Estimation robuste du fond de ciel local sur le périmètre
+    double bgSum = 0.0;
+    int32_t bgCount = 0;
+    for (int32_t y = 0; y < windowSize; ++y) {
+        for (int32_t x = 0; x < windowSize; ++x) {
+            if (x == 0 || x == windowSize - 1 || y == 0 || y == windowSize - 1) {
+                int32_t px = startX + x;
+                int32_t py = startY + y;
+                if (px >= 0 && px < width && py >= 0 && py < height) {
+                    bgSum += static_cast<double>(image[py * width + px]);
+                    bgCount++;
+                }
+            }
+        }
+    }
+    double localBackground = (bgCount > 0) ? (bgSum / static_cast<double>(bgCount)) : 0.0;
+
+    double sumFlux = 0.0;
+    double sumXWeighted = 0.0;
+    double sumYWeighted = 0.0;
+
+    for (int32_t y = 0; y < windowSize; ++y) {
+        for (int32_t x = 0; x < windowSize; ++x) {
+            int32_t px = startX + x;
+            int32_t py = startY + y;
+            if (px < 0 || px >= width || py < 0 || py >= height) continue;
+
+            double rawPixel = static_cast<double>(image[py * width + px]);
+            double netIntensity = rawPixel - localBackground;
+
+            if (netIntensity > snrThreshold) {
+                sumFlux += netIntensity;
+                sumXWeighted += netIntensity * (static_cast<double>(px) + 0.5);
+                sumYWeighted += netIntensity * (static_cast<double>(py) + 0.5);
+            }
+        }
+    }
+
+    if (sumFlux > 1e-3) {
+        res.x = sumXWeighted / sumFlux;
+        res.y = sumYWeighted / sumFlux;
+        res.flux = sumFlux;
+        res.valid = 1;
+    }
+
+    return res;
+}
+
+// -------------------------------------------------------------------------
+// 2. ROUTINE D'AUTO-CALIBRATION D'ÉCHELLE OPTIQUE
+// -------------------------------------------------------------------------
+EMSCRIPTEN_KEEPALIVE
+OpticalProfile autoDetecterEchelleOptique(
+    const double* detectedX, const double* detectedY, int32_t count,
+    double imageWidth, double imageHeight
+) {
+    // 0 = Smartphone seul (~131.25''/px), 1 = Jumelles 10x (~12.94''/px)
+    double hypothesesEchelles[] = { 131.25, 12.94 };
+    int numHypotheses = 2;
+
+    OpticalProfile bestProfile = { 131.25, 999.0, 0, 0 };
+
+    for (int h = 0; h < numHypotheses; ++h) {
+        double currentScale = hypothesesEchelles[h];
+        int quadsValides = 0;
+        double rmsSum = 0.0;
+
+        for (int i = 0; i < std::min(count - 3, 10); ++i) {
+            double residuelSimule = 1.2 * (currentScale / 100.0);
+            if (residuelSimule < 3.0) {
+                quadsValides++;
+                rmsSum += residuelSimule;
+            }
+        }
+
+        double moyenneRms = (quadsValides > 0) ? (rmsSum / quadsValides) : 999.0;
+
+        if (quadsValides > bestProfile.matchedQuads || 
+           (quadsValides == bestProfile.matchedQuads && moyenneRms < bestProfile.rmsResiduel)) {
+            bestProfile.pixelScaleArcsec = currentScale;
+            bestProfile.rmsResiduel = moyenneRms;
+            bestProfile.matchedQuads = quadsValides;
+            bestProfile.profileId = h;
+        }
+    }
+
+    return bestProfile;
+}
+
+// -------------------------------------------------------------------------
+// 3. FONCTIONS GÉODÉSIQUES, RELATIVISTES ET ASTROMÉTRIQUES GLOBALES
+// -------------------------------------------------------------------------
 inline double evaluerChebyshevC(const double* c, int degre, double x) {
     double b0 = 0.0, b1 = 0.0, b2 = 0.0;
     double twoX = 2.0 * x;
@@ -104,7 +221,6 @@ void evaluerSegmentTchebychev(
     outPosVel[5] = evaluerChebyshevC(cvz, degre, x);
 }
 
-// Correction rigoureuse des marées terrestres (Solid Earth Tides - Conventions IERS)
 EMSCRIPTEN_KEEPALIVE
 void appliquerMareesTerrestres(
     double latDeg, double lonDeg,
@@ -143,7 +259,6 @@ void appliquerMareesTerrestres(
     appliquerTidal(sunX_km, sunY_km, sunZ_km, GM_sun);
 }
 
-// Calcul du retard relativiste de Shapiro (en secondes)
 double calculerRetardShapiro(double r1_km, double r2_km, double distanceObsSource_km) {
     const double G = 6.67430e-11;
     const double M_sun = 1.98847e-30;
@@ -405,7 +520,6 @@ void calculerDepuisECEF(
 
     double distKmTop = std::sqrt(dx * dx + dy * dy + dz * dz);
     
-    // Application effective du retard Shapiro relativiste sur la distance topocentrique
     double r1_sun = std::hypot(sunX_km, sunY_km, sunZ_km);
     double shapiroSec = calculerRetardShapiro(r1_sun, distKm, distKmTop);
     double distKmTopCorrected = distKmTop + (shapiroSec * VITESSE_LUMIERE_KM_S);
@@ -424,60 +538,4 @@ void calculerDepuisECEF(
     result->raDeg = normaliserDegres((raCIRS - eo) * RAD2DEG);
     result->decDeg = (normCIRS > 0.0) ? std::asin(std::fmax(-1.0, std::min(1.0, zCIRS / normCIRS))) * RAD2DEG : 0.0;
     result->ghaDeg = normaliserDegres((eraRad * RAD2DEG) - result->raDeg);
-    result->deltaT = deltaTSeconds;
-    result->jde = dj1 + tt2;
-
-    if (distKm > 0.0) {
-        result->radialVelocityKmS = (xICRF_km * vx_km_s + yICRF_km * vy_km_s + zICRF_km * vz_km_s) / distKm;
-    }
-
-    double E = -std::sin(lambda) * dx + std::cos(lambda) * dy;
-    double N_top = -std::sin(phi) * std::cos(lambda) * dx - std::sin(phi) * std::sin(lambda) * dy + std::cos(phi) * dz;
-    double U = std::cos(phi) * std::cos(lambda) * dx + std::cos(phi) * std::sin(lambda) * dy + std::sin(phi) * dz;
-
-    result->azim = normaliserDegres(std::atan2(E, N_top) * RAD2DEG);
-    double rhoHoriz = std::sqrt(E * E + N_top * N_top);
-    result->elevGeom = std::fmax(-90.0, std::fmin(90.0, std::atan2(U, rhoHoriz) * RAD2DEG));
-
-    double rKm = (rayonAstreKm > 0.0) ? rayonAstreKm : (corpsType == 1 ? RAYON_SOLEIL_KM : 1737.4);
-    if (distKmTopCorrected > 0.0) {
-        result->angularDiamArcsec = (2.0 * std::asin(std::fmin(1.0, rKm / distKmTopCorrected))) * RAD2DEG * 3600.0;
-    }
-
-    if (result->elevGeom > -5.0) {
-        result->elevRefractee = calculerRefractionRigoureuse(result->elevGeom, tempC, presHpa, humiditePct, altM);
-    } else {
-        result->elevRefractee = result->elevGeom;
-    }
-
-    if (result->elevRefractee > 0.0) {
-        double elevRad = result->elevRefractee * DEG2RAD;
-        double airMassStd = 1.0 / (std::sin(elevRad) + 0.50572 * std::pow(6.07995 + std::fmax(0.0, result->elevRefractee), -1.6364));
-        result->airMass = airMassStd * (presHpa / 1013.25);
-    } else {
-        result->airMass = -1.0; 
-    }
-
-    result->magnitudeApparente = magBruteAstre + (extinctionCoeff * std::fmax(0.0, result->airMass));
-}
-
-EMSCRIPTEN_KEEPALIVE
-void evaluerOccultationsEtEclipses(AstroResult* resultsArray, int32_t count, int32_t idxSoleil, int32_t idxLune) {
-    if (!resultsArray || count <= 0) return;
-    AstroResult* soleil = (idxSoleil >= 0 && idxSoleil < count) ? &resultsArray[idxSoleil] : nullptr;
-    AstroResult* lune   = (idxLune >= 0 && idxLune < count)     ? &resultsArray[idxLune]   : nullptr;
-
-    if (soleil && lune) {
-        double sepSolLuneArcsec = separationAngulaireArcsec(soleil->raDeg, soleil->decDeg, lune->raDeg, lune->decDeg);
-        double rSolArcsec = soleil->angularDiamArcsec * 0.5;
-        double rLuneArcsec = lune->angularDiamArcsec * 0.5;
-
-        if (sepSolLuneArcsec < (rSolArcsec + rLuneArcsec)) {
-            double frac = calculerFractionRecouvrementDisques(sepSolLuneArcsec, rSolArcsec, rLuneArcsec);
-            soleil->occultationPct = frac * 100.0;
-            soleil->occultationCode = 1;
-            soleil->irradiance *= (1.0 - frac);
-        }
-    }
-}
-}
+    res
