@@ -2080,7 +2080,7 @@
         };
     }
 
-    function dessinerPlanetariumScientifique(astresData, cap = 0) {
+   function dessinerPlanetariumScientifique(astresData, cap = 0) {
         const canvas = document.getElementById('scientificPlanetariumCanvas');
         if (!canvas) return;
         const ctx = canvas.getContext('2d');
@@ -2254,9 +2254,7 @@
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.restore();
-    }
-
-        
+    }                             
 
         if (sky.starAlpha > 0.02) {
             etoilesPlanisphere.forEach(s => {
