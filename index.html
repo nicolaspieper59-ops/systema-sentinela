@@ -2256,15 +2256,7 @@
         ctx.restore();
     }
 
-        // Hémisphère supérieur (ciel visible au-dessus de l'horizon)
-        ctx.beginPath();
-        ctx.arc(0, 0, rHorizon, 0, Math.PI * 2);
-        const skyGrad = ctx.createRadialGradient(0, -rHorizon * 0.35, rHorizon * 0.05, 0, 0, rHorizon);
-        skyGrad.addColorStop(0, sky.top);
-        skyGrad.addColorStop(0.58, sky.mid);
-        skyGrad.addColorStop(1, sky.hor);
-        ctx.fillStyle = skyGrad;
-        ctx.fill();
+        
 
         if (sky.starAlpha > 0.02) {
             etoilesPlanisphere.forEach(s => {
