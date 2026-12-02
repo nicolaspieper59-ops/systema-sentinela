@@ -75,7 +75,8 @@ void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr
     }
     g_egm_loaded = true;
 }
-// Algorithme de Clenshaw pour l'évaluation des polynômes de Tchebychev
+
+// Algorithme de Clenshaw unifié pour l'évaluation des polynômes de Tchebychev
 inline double evaluerChebyshevC(const double* c, int degre, double x) {
     double b0 = 0.0, b1 = 0.0, b2 = 0.0;
     double twoX = 2.0 * x;
@@ -86,8 +87,25 @@ inline double evaluerChebyshevC(const double* c, int degre, double x) {
     return c[0] + x * b0 - b1;
 }
 
-// Correction des marées terrestres (IERS Conventions)
-extern "C" EMSCRIPTEN_KEEPALIVE
+EMSCRIPTEN_KEEPALIVE
+void evaluerSegmentTchebychev(
+    double tSec, double tStart, double tEnd,
+    const double* cx, const double* cy, const double* cz,
+    const double* cvx, const double* cvy, const double* cvz,
+    int degre, double* outPosVel
+) {
+    double x = (2.0 * tSec - (tStart + tEnd)) / (tEnd - tStart);
+    x = std::fmax(-1.0, std::fmin(1.0, x));
+    outPosVel[0] = evaluerChebyshevC(cx, degre, x);
+    outPosVel[1] = evaluerChebyshevC(cy, degre, x);
+    outPosVel[2] = evaluerChebyshevC(cz, degre, x);
+    outPosVel[3] = evaluerChebyshevC(cvx, degre, x);
+    outPosVel[4] = evaluerChebyshevC(cvy, degre, x);
+    outPosVel[5] = evaluerChebyshevC(cvz, degre, x);
+}
+
+// Correction rigoureuse des marées terrestres (Solid Earth Tides - Conventions IERS)
+EMSCRIPTEN_KEEPALIVE
 void appliquerMareesTerrestres(
     double latDeg, double lonDeg,
     double moonX_km, double moonY_km, double moonZ_km,
@@ -98,7 +116,7 @@ void appliquerMareesTerrestres(
     const double h2 = 0.6078, l2 = 0.0847;
     const double GM_earth = 3.986004415e14, GM_moon = 4.9028e12, GM_sun = 1.32712440018e20;
     
-    double phi = latDeg * (3.141592653589793 / 180.0);
+    double phi = latDeg * DEG2RAD;
     double r0 = std::sqrt((*xObsM)*(*xObsM) + (*yObsM)*(*yObsM) + (*zObsM)*(*zObsM));
     if (r0 < 1000.0) return;
     double ux = (*xObsM)/r0, uy = (*yObsM)/r0, uz = (*zObsM)/r0;
@@ -125,21 +143,22 @@ void appliquerMareesTerrestres(
     appliquerTidal(sunX_km, sunY_km, sunZ_km, GM_sun);
 }
 
-EMSCRIPTEN_KEEPALIVE
-void evaluerSegmentTchebychev(
-    double tSec, double tStart, double tEnd,
-    const double* cx, const double* cy, const double* cz,
-    const double* cvx, const double* cvy, const double* cvz,
-    int degre, double* outPosVel
-) {
-    double x = (2.0 * tSec - (tStart + tEnd)) / (tEnd - tStart);
-    x = std::fmax(-1.0, std::fmin(1.0, x));
-    outPosVel[0] = evaluerChebyshev(cx, degre, x);
-    outPosVel[1] = evaluerChebyshev(cy, degre, x);
-    outPosVel[2] = evaluerChebyshev(cz, degre, x);
-    outPosVel[3] = evaluerChebyshev(cvx, degre, x);
-    outPosVel[4] = evaluerChebyshev(cvy, degre, x);
-    outPosVel[5] = evaluerChebyshev(cvz, degre, x);
+// Calcul du retard relativiste de Shapiro (en secondes)
+double calculerRetardShapiro(double r1_km, double r2_km, double distanceObsSource_km) {
+    const double G = 6.67430e-11;
+    const double M_sun = 1.98847e-30;
+    const double c = 299792458.0;
+    
+    double r1 = r1_km * 1000.0;
+    double r2 = r2_km * 1000.0;
+    double R  = distanceObsSource_km * 1000.0;
+    
+    double facteur = (2.0 * G * M_sun) / (c * c * c);
+    double numerateur = r1 + r2 + R;
+    double denominateur = r1 + r2 - R;
+    
+    if (denominateur <= 0.0) return 0.0;
+    return facteur * std::log(numerateur / denominateur);
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -194,10 +213,6 @@ double calculerOndulationGeoideEGM(double latDeg, double lonDeg) {
 
 inline double calculerRefractionRigoureuse(double elevGeomDeg, double tempC, double presHpa, double humiditePct, double altM) {
     if (elevGeomDeg < -2.0) return elevGeomDeg;
-    double T_K = tempC + 273.15;
-    double e_s = 6.1078 * std::exp((17.27 * tempC) / (tempC + 237.3));
-    double e = e_s * (std::fmax(0.0, std::min(100.0, humiditePct)) / 100.0);
-
     double refa_rad, refb_rad;
     iauRefco(presHpa, tempC, std::fmax(0.0, std::min(1.0, humiditePct / 100.0)), 0.55, &refa_rad, &refb_rad);
 
@@ -389,7 +404,13 @@ void calculerDepuisECEF(
     double dz = zECEF - (zObsM / 1000.0);
 
     double distKmTop = std::sqrt(dx * dx + dy * dy + dz * dz);
-    result->distUA = distKmTop / UA_EN_KM; 
+    
+    // Application effective du retard Shapiro relativiste sur la distance topocentrique
+    double r1_sun = std::hypot(sunX_km, sunY_km, sunZ_km);
+    double shapiroSec = calculerRetardShapiro(r1_sun, distKm, distKmTop);
+    double distKmTopCorrected = distKmTop + (shapiroSec * VITESSE_LUMIERE_KM_S);
+    
+    result->distUA = distKmTopCorrected / UA_EN_KM; 
 
     double rc2i[3][3];
     iauC2i06a(dj1, tt2, rc2i);
@@ -419,8 +440,8 @@ void calculerDepuisECEF(
     result->elevGeom = std::fmax(-90.0, std::fmin(90.0, std::atan2(U, rhoHoriz) * RAD2DEG));
 
     double rKm = (rayonAstreKm > 0.0) ? rayonAstreKm : (corpsType == 1 ? RAYON_SOLEIL_KM : 1737.4);
-    if (distKmTop > 0.0) {
-        result->angularDiamArcsec = (2.0 * std::asin(std::fmin(1.0, rKm / distKmTop))) * RAD2DEG * 3600.0;
+    if (distKmTopCorrected > 0.0) {
+        result->angularDiamArcsec = (2.0 * std::asin(std::fmin(1.0, rKm / distKmTopCorrected))) * RAD2DEG * 3600.0;
     }
 
     if (result->elevGeom > -5.0) {
@@ -438,95 +459,6 @@ void calculerDepuisECEF(
     }
 
     result->magnitudeApparente = magBruteAstre + (extinctionCoeff * std::fmax(0.0, result->airMass));
-}
-
-// Correction des marées terrestres (Solid Earth Tides - IERS)
-// Modifie directement les coordonnées ECEF de l'observateur (en mètres)
-EMSCRIPTEN_KEEPALIVE
-void appliquerMareesTerrestres(
-    double latDeg, double lonDeg, double altM,
-    double moonX_km, double moonY_km, double moonZ_km,
-    double sunX_km, double sunY_km, double sunZ_km,
-    double* xObsM, double* yObsM, double* zObsM
-) {
-    if (!xObsM || !yObsM || !zObsM) return;
-
-    // Constantes géodésiques et élastiques (Nombres de Love h2 et l2)
-    const double h2 = 0.6078;
-    const double l2 = 0.0847;
-    const double GM_earth = 3.986004415e14;
-    const double GM_moon  = 4.9028e12;
-    const double GM_sun   = 1.32712440018e20;
-
-    double phi = latDeg * DEG2RAD;
-    double lam = lonDeg * DEG2RAD;
-    double cosPhi = std::cos(phi), sinPhi = std::sin(phi);
-
-    double x0 = *xObsM;
-    double y0 = *yObsM;
-    double z0 = *zObsM;
-    double r0 = std::sqrt(x0 * x0 + y0 * y0 + z0 * z0);
-    if (r0 < 1000.0) return;
-
-    // Vecteur unitaire zénithal de la station
-    double ux = x0 / r0, uy = y0 / r0, uz = z0 / r0;
-
-    // Lambda interne pour accumuler l'effet gravitationnel tidal d'un corps perturbateur
-    auto calculerDeplacementTidal = [&](double cx_km, double cy_km, double cz_km, double gm_corps) {
-        double rx = (cx_km * 1000.0) - x0;
-        double ry = (cy_km * 1000.0) - y0;
-        double rz = (cz_km * 1000.0) - z0;
-        double distCorps = std::sqrt(rx * rx + ry * ry + rz * rz);
-        if (distCorps < 1.0) return;
-
-        // Vecteur unitaire pointant vers le corps
-        double dx = rx / distCorps, dy = ry / distCorps, dz = rz / distCorps;
-        double d_geocentrique = std::sqrt(cx_km * cx_km + cy_km * cy_km + cz_km * cz_km) * 1000.0;
-
-        // Facteur d'échelle de marée (rapport des masses et distance au cube)
-        double ratio = (gm_corps / GM_earth) * std::pow(r0 / d_geocentrique, 3);
-        double cosPsi = dx * ux + dy * uy + dz * uz; // Produit scalaire zénith-corps
-
-        // Potentiel de marée de degré 2
-        double P2 = 3.0 * (cosPsi * cosPsi) - 1.0;
-        double P2_prime = 3.0 * cosPsi;
-
-        // Déplacement radial (Dr) et horizontal (Dh)
-        double dr = r0 * ratio * (h2 * 0.5 * P2 + (h2 - 2.0 * l2) * cosPsi);
-        double dh = r0 * ratio * l2 * P2_prime;
-
-        // Application des incréments sur les coordonnées ECEF de la station
-        *xObsM += dr * ux + dh * (dx - cosPsi * ux);
-        *yObsM += dr * uy + dh * (dy - cosPsi * uy);
-        *zObsM += dr * uz + dh * (dz - cosPsi * uz);
-    };
-
-    // Application cumulative de l'attraction de la Lune et du Soleil
-    calculerDeplacementTidal(moonX_km, moonY_km, moonZ_km, GM_moon);
-    calculerDeplacementTidal(sunX_km, sunY_km, sunZ_km, GM_sun);
-}
-// Calcul du retard Shapiro (en secondes) pour un corps observé depuis la Terre
-double calculerRetardShapiro(double r1_km, double r2_km, double distanceObsSource_km) {
-    const double G = 6.67430e-11;
-    const double M_sun = 1.98847e-30;
-    const double c = 299792458.0;
-    
-    // Conversion des distances en mètres
-    double r1 = r1_km * 1000.0;
-    double r2 = r2_km * 1000.0;
-    double R  = distanceObsSource_km * 1000.0;
-    
-    // Paramètre PPN gamma = 1 (Relativité Générale)
-    double facteur = (2.0 * G * M_sun) / (c * c * c);
-    
-    // Protection contre les divisions par zéro ou valeurs négatives dans le log
-    double numerateur = r1 + r2 + R;
-    double denominateur = r1 + r2 - R;
-    
-    if (denominateur <= 0.0) return 0.0; // Sécurité géométrique
-    
-    double deltaT = facteur * std::log(numerateur / denominateur);
-    return deltaT; // Temps de retard en secondes
 }
 
 EMSCRIPTEN_KEEPALIVE
