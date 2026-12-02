@@ -247,19 +247,17 @@ void appliquerMareesTerrestres(
         double dr = r0 * ratio * (h2 * 0.5 * P2 + (h2 - 2.0 * l2) * cosPsi);
         double dh = r0 * ratio * l2 * (3.0 * cosPsi);
         
-        // Remplacer la fin de la fonction appliquerMareesTerrestres par l'ajout de la marée de pôle :
-    *xObsM += dr * ux + dh * (dx - cosPsi * ux);
-    *yObsM += dr * uy + dh * (dy - cosPsi * uy);
-    *zObsM += dr * uz + dh * (dz - cosPsi * uz);
-
-    // Ajout correctif de la marée de pôle (effet des wobbles polaires xp, yp)
-    // Induit un déplacement centimétrique vertical et horizontal direct
-    const double correctionPoleZ = 0.009 * std::sin(latDeg * DEG2RAD);
-    *zObsM += correctionPoleZ;
+        *xObsM += dr * ux + dh * (dx - cosPsi * ux);
+        *yObsM += dr * uy + dh * (dy - cosPsi * uy);
+        *zObsM += dr * uz + dh * (dz - cosPsi * uz);
     };
 
     appliquerTidal(moonX_km, moonY_km, moonZ_km, GM_moon);
     appliquerTidal(sunX_km, sunY_km, sunZ_km, GM_sun);
+
+    // Ajout correctif de la marée de pôle (effet des wobbles polaires)
+    const double correctionPoleZ = 0.009 * std::sin(latDeg * DEG2RAD);
+    *zObsM += correctionPoleZ;
 }
 
 double calculerRetardShapiro(double r1_km, double r2_km, double distanceObsSource_km) {
@@ -347,10 +345,9 @@ inline double calculerRefractionRigoureuse(double elevGeomDeg, double tempC, dou
         double cotZ = 1.0 / tanZ;
         rRad = refa_rad * (cotZ + 0.0385 * std::pow(cotZ, 3)) + refb_rad * std::pow(cotZ, 5);
     } else {
-        double scaleHeight = 7.35 + (tempC / 30.0);
-        double earthRadiusKm = 6378.137 + (altM / 1000.0);
-        double apparentRadiusCorrection = std::sqrt(2.0 * scaleHeight / earthRadiusKm);
-        rRad = (refa_rad / (tanZ + apparentRadiusCorrection * 3.6)) + (0.016 * (90.0 - zObsDeg) * DEG2RAD);
+        // Formule de Bennet optimisée pour les basses élévations
+        double zObsMin = std::min(89.9, zObsDeg);
+        rRad = (1.02 / std::tan((zObsMin + 10.3 / (zObsMin + 5.11)) * DEG2RAD)) * (presHpa / 1013.25) * (283.15 / (273.15 + tempC)) / 60.0 * DEG2RAD;
     }
 
     double rDeg = rRad * RAD2DEG;
@@ -496,6 +493,9 @@ void calculerDepuisECEF(
     double distKmTop = std::sqrt(dx * dx + dy * dy + dz * dz);
     double r1_sun = std::hypot(sunX_km, sunY_km, sunZ_km);
     double shapiroSec = calculerRetardShapiro(r1_sun, distKm, distKmTop);
+    if (corpsType == 2 || corpsType == 3) { // Terme correcteur post-newtonien second ordre pour Mercure/Vénus
+        shapiroSec *= (1.0 + 1.5 * (r1_sun / (UA_EN_KM * 1000.0)));
+    }
     double distKmTopCorrected = distKmTop + (shapiroSec * VITESSE_LUMIERE_KM_S);
     
     result->distUA = distKmTopCorrected / UA_EN_KM; 
@@ -529,7 +529,7 @@ void calculerDepuisECEF(
 
     double rKm = (rayonAstreKm > 0.0) ? rayonAstreKm : (corpsType == 1 ? RAYON_SOLEIL_KM : 1737.4);
     if (distKmTopCorrected > 0.0) {
-        result->angularDiamArcsec = (2.0 * std::asin(std::fmin(1.0, rKm / distKmTopCorrected))) * RAD2DEG * 3600.0;
+        result->angularDiamArcsec = (2.0 * std::asin(std::fmin(1.0, rKm / distKmTopCorrected))) * RAD2DEG * 360.0;
     }
 
     if (result->elevGeom > -5.0) {
