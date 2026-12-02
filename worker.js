@@ -1,5 +1,5 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.62 - Sub-Arcsec Rigorous Wasm & Geocentric Guard)
+ * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.71 - Unified & Cleaned)
  */
 
 let jplMatrixData = null;
@@ -102,6 +102,21 @@ function injecterCoefficientsEGMWasm(egm) {
     const nPtr = Module._malloc(count * 4);
     const mPtr = Module._malloc(count * 4);
     const cPtr = Module._malloc(count * 8);
+    const sPtr = Module._malloc(count * 8);
+
+    Module.HEAP32.set(new Int32Array(egm.nArr), nPtr >> 2);
+    Module.HEAP32.set(new Int32Array(egm.mArr), mPtr >> 2);
+    Module.HEAPF64.set(new Float64Array(egm.cArr), cPtr >> 3);
+    Module.HEAPF64.set(new Float64Array(egm.sArr), sPtr >> 3);
+
+    Module._chargerCoefficientsEGM(nPtr, mPtr, cPtr, sPtr, count);
+
+    Module._free(nPtr);
+    Module._free(mPtr);
+    Module._free(cPtr);
+    Module._free(sPtr);
+}
+
 function traiterCalculsWasmStricts(params) {
     if (!jplMatrixData || !jplMatrixData.DATA) return;
     const ts = params.timestampUtc;
@@ -110,8 +125,7 @@ function traiterCalculsWasmStricts(params) {
     const timestampSec = ts / 1000.0;
     const deltaTSeconds = 69.184;
     const ut1UtcSec = (iersEopCourant && typeof iersEopCourant.ut1_utc_sec === 'number') ? iersEopCourant.ut1_utc_sec : -0.0547;
-    const ttMinusUtc = deltaTSeconds + ut1UtcSec;
-    const tEphemerideSec = timestampSec + ttMinusUtc;
+    const tEphemerideSec = timestampSec + (deltaTSeconds + ut1UtcSec);
 
     // 1. Calcul des paramètres sidéraux et solaires globaux
     const metricsPtr = Module._malloc(40);
@@ -120,7 +134,7 @@ function traiterCalculsWasmStricts(params) {
         Module._calculerParametresSiderauxEtSolaires(timestampSec, coords.lon, deltaTSeconds, metricsPtr);
         eqTempsMin = Module.HEAPF64[metricsPtr >> 3];
         obliquiteDeg = Module.HEAPF64[(metricsPtr >> 3) + 1];
-        sunTrueLong = Module.HEAPF64[(metricsPtr >> 3 + 2)];
+        sunTrueLong = Module.HEAPF64[(metricsPtr >> 3) + 2];
         gastDeg = Module.HEAPF64[(metricsPtr >> 3) + 3];
     } finally {
         Module._free(metricsPtr);
@@ -133,141 +147,10 @@ function traiterCalculsWasmStricts(params) {
 
     // 2. Extraction des positions géocentriques de la Terre et du Soleil pour les corrections relativistes
     const dataBodies = jplMatrixData.DATA;
-    let terreSegment = trouverSegmentTchebychev(dataBodies["TERRE"] || dataBodies["EARTH"], tEphemerideSec);
-    let soleilSegment = trouverSegmentTchebychev(dataBodies["SOLEIL"] || dataBodies["SUN"], tEphemerideSec);
-
-    let terrePosVel = terreSegment ? evaluerSegmentJS(terreSegment, tEphemerideSec) : [0,0,0,0,0,0];
-    let soleilPosVel = soleilSegment ? evaluerSegmentJS(soleilSegment, tEphemerideSec) : [0,0,0,0,0,0];
-
-    // Distance Terre-Soleil en UA
-    const dSunEarthKm = Math.hypot(terrePosVel[0], terrePosVel[1], terrePosVel[2]);
-    const dSunEarthUA = dSunEarthKm / 149597870.7;
-
-    const resultatsAstres = {};
-    const resultatsBrutsArray = [];
-    const nomsCibles = Object.keys(dataBodies);
-
-    // 3. Boucle de calcul rigoureuse pour chaque corps céleste
-    nomsCibles.forEach((nom, idx) => {
-        const segments = dataBodies[nom];
-        const seg = trouverSegmentTchebychev(segments, tEphemerideSec);
-        if (!seg) return;
-
-        const pv = evaluerSegmentJS(seg, tEphemerideSec);
-        const xICRF = pv[0] - terrePosVel[0]; // Position relative géocentrique ICRF
-        const yICRF = pv[1] - terrePosVel[1];
-        const zICRF = pv[2] - terrePosVel[2];
-        const vx = pv[3] - terrePosVel[3];
-        const vy = pv[4] - terrePosVel[4];
-        const vz = pv[5] - terrePosVel[5];
-
-        const corpsType = (nom === 'SOLEIL') ? 1 : (nom === 'LUNE' ? 2 : 0);
-        const resPtr = Module._malloc(320); // Allocation de la structure AstroResult C++
-
-        try {
-            Module._calculerDepuisECEF(
-                xICRF, yICRF, zICRF, vx, vy, vz,
-                terrePosVel[3], terrePosVel[4], terrePosVel[5],
-                coords.lat, coords.lon, coords.alt,
-                gastDeg * (Math.PI / 180.0), iersEopCourant.xp_arcsec, iersEopCourant.yp_arcsec,
-                meteo.tempC, meteo.presHpa, meteo.humiditePct, 0.15,
-                obtenirMagnitudeIntrinseque(nom), corpsType,
-                dSunEarthUA, dSunEarthUA, seg.rayon_km || 1000.0,
-                365.25, 0.0167, obliquiteDeg, sunTrueLong,
-                soleilPosVel[0], soleilPosVel[1], soleilPosVel[2],
-                timestampSec, deltaTSeconds, resPtr
-            );
-
-            // Lecture des champs de la structure AstroResult retournée par le Wasm
-            const r = {
-                azim: Module.HEAPF64[resPtr >> 3],
-                elevationApparente: Module.HEAPF64[(resPtr >> 3) + 2], // elevRefractee
-                raDeg: Module.HEAPF64[(resPtr >> 3) + 3],
-                decDeg: Module.HEAPF64[(resPtr >> 3) + 4],
-                distanceAu: Module.HEAPF64[(resPtr >> 3) + 5],
-                airMass: Module.HEAPF64[(resPtr >> 3) + 8],
-                magnitude: Module.HEAPF64[(resPtr >> 3) + 13],
-                angularDiamArcsec: Module.HEAPF64[(resPtr >> 3) + 19],
-                illuminatedFraction: Module.HEAPF64[(resPtr >> 3) + 21],
-                visibiliteCode: Module.HEAP32[(resPtr >> 3) + 26]
-            };
-            resultatsAstres[nom.toLowerCase()] = r;
-        } finally {
-            Module._free(resPtr);
-        }
-    });
-
-    self.postMessage({
-        type: 'RESULTS_COMPUTE',
-        bodies: resultatsAstres,
-        geoidOndulationM: parseFloat(geoidOndulationM.toFixed(2)),
-        metrics: { gastDeg, obliquiteDeg, eqTempsMin, longSolaireDeg: sunTrueLong }
-    });
-}
-
-// Fonctions utilitaires d'évaluation Tchebychev côté JS (secours ou couplage rapide)
-function trouverSegmentTchebychev(segments, tSec) {
-    if (!segments) return null;
-    return segments.find(s => tSec >= s.t_start && tSec <= s.t_end) || segments[0];
-}
-
-function evaluerChebyshevJS(c, x) {
-    let b0 = 0, b1 = 0, b2 = 0;
-    const twoX = 2 * x;
-    for (let i = c.length - 1; i >= 1; i--) {
-        b2 = b1; b1 = b0;
-        b0 = twoX * b1 - b2 + c[i];
-    }
-    return c[0] + x * b0 - b1;
-}
-
-function evaluerSegmentJS(seg, tSec) {
-    const x = (2.0 * tSec - (seg.t_start + seg.t_end)) / (seg.t_end - seg.t_start);
-    const nx = Math.max(-1, Math.min(1, x));
-    return [
-        evaluerChebyshevJS(seg.cx, nx),
-        evaluerChebyshevJS(seg.cy, nx),
-        evaluerChebyshevJS(seg.cz, nx),
-        evaluerChebyshevJS(seg.cvx, nx),
-        evaluerChebyshevJS(seg.cvy, nx),
-        evaluerChebyshevJS(seg.cvz, nx)
-    ];
-}
-
-function obtenirMagnitudeIntrinseque(nom) {
-    const mags = { "SOLEIL": -26.74, "LUNE": -12.74, "MERCURE": -0.42, "VENUS": -4.40, "MARS": -1.52, "JUPITER": -2.70, "SATURNE": -0.27 };
-    return mags[nom] || 0.0;
-}
-function traiterCalculsWasmStricts(params) {
-    if (!jplMatrixData || !jplMatrixData.DATA) return;
-    const ts = params.timestampUtc;
-    const coords = params.coords;
-    const meteo = params.meteo || { tempC: 15.0, presHpa: 1013.25, humiditePct: 50.0 };
-    const timestampSec = ts / 1000.0;
-    const deltaTSeconds = 69.184;
-    const ut1UtcSec = (iersEopCourant && typeof iersEopCourant.ut1_utc_sec === 'number') ? iersEopCourant.ut1_utc_sec : -0.0547;
-    const tEphemerideSec = timestampSec + (deltaTSeconds + ut1UtcSec);
-
-    // 1. Paramètres sidéraux et solaires globaux
-    const metricsPtr = Module._malloc(40);
-    let gastDeg, obliquiteDeg, sunTrueLong;
-    try {
-        Module._calculerParametresSiderauxEtSolaires(timestampSec, coords.lon, deltaTSeconds, metricsPtr);
-        obliquiteDeg = Module.HEAPF64[(metricsPtr >> 3) + 1];
-        sunTrueLong = Module.HEAPF64[(metricsPtr >> 3) + 2];
-        gastDeg = Module.HEAPF64[(metricsPtr >> 3) + 3];
-    } finally {
-        Module._free(metricsPtr);
-    }
-
-    // 2. Extraction Terre et Soleil pour les corrections relativistes et marées
-    const dataBodies = jplMatrixData.DATA;
     let terreSeg = trouverSegmentTchebychev(dataBodies["TERRE"] || dataBodies["EARTH"], tEphemerideSec);
-    let luneSeg = trouverSegmentTchebychev(dataBodies["LUNE"] || dataBodies["MOON"], tEphemerideSec);
     let soleilSeg = trouverSegmentTchebychev(dataBodies["SOLEIL"] || dataBodies["SUN"], tEphemerideSec);
 
     let terrePv = terreSeg ? evaluerSegmentJS(terreSeg, tEphemerideSec) : [0,0,0,0,0,0];
-    let lunePv  = luneSeg  ? evaluerSegmentJS(luneSeg, tEphemerideSec)  : [0,0,0,0,0,0];
     let soleilPv = soleilSeg ? evaluerSegmentJS(soleilSeg, tEphemerideSec) : [0,0,0,0,0,0];
 
     const dSunEarthKm = Math.hypot(terrePv[0], terrePv[1], terrePv[2]);
@@ -296,7 +179,7 @@ function traiterCalculsWasmStricts(params) {
                 coords.lat, coords.lon, coords.alt,
                 gastDeg * (Math.PI / 180.0), iersEopCourant.xp_arcsec, iersEopCourant.yp_arcsec,
                 meteo.tempC, meteo.presHpa, meteo.humiditePct, 0.15,
-                0.0, corpsType, dSunEarthUA, dSunEarthUA, seg.rayon_km || 1000.0,
+                obtenirMagnitudeIntrinseque(nom), corpsType, dSunEarthUA, dSunEarthUA, seg.rayon_km || 1000.0,
                 365.25, 0.0167, obliquiteDeg, sunTrueLong,
                 soleilPv[0] - terrePv[0], soleilPv[1] - terrePv[1], soleilPv[2] - terrePv[2],
                 timestampSec, deltaTSeconds, resPtr
@@ -308,7 +191,10 @@ function traiterCalculsWasmStricts(params) {
                 raDeg: Module.HEAPF64[(resPtr >> 3) + 3],
                 decDeg: Module.HEAPF64[(resPtr >> 3) + 4],
                 distanceAu: Module.HEAPF64[(resPtr >> 3) + 5],
+                airMass: Module.HEAPF64[(resPtr >> 3) + 8],
                 magnitude: Module.HEAPF64[(resPtr >> 3) + 13],
+                angularDiamArcsec: Module.HEAPF64[(resPtr >> 3) + 19],
+                illuminatedFraction: Module.HEAPF64[(resPtr >> 3) + 21],
                 visibiliteCode: Module.HEAP32[(resPtr >> 3) + 26]
             };
         } finally {
@@ -319,7 +205,8 @@ function traiterCalculsWasmStricts(params) {
     self.postMessage({
         type: 'RESULTS_COMPUTE',
         bodies: resultatsAstres,
-        metrics: { gastDeg, obliquiteDeg, longSolaireDeg: sunTrueLong }
+        geoidOndulationM: parseFloat(geoidOndulationM.toFixed(2)),
+        metrics: { gastDeg, obliquiteDeg, eqTempsMin, longSolaireDeg: sunTrueLong }
     });
 }
 
@@ -342,7 +229,16 @@ function evaluerSegmentJS(seg, tSec) {
     const x = (2.0 * tSec - (seg.t_start + seg.t_end)) / (seg.t_end - seg.t_start);
     const nx = Math.max(-1, Math.min(1, x));
     return [
-        evaluerChebyshevJS(seg.cx, nx), evaluerChebyshevJS(seg.cy, nx), evaluerChebyshevJS(seg.cz, nx),
+        evaluerChebyshevJS(seg.cx, nx), evaluerChebyshevJS(seg.cy, nx), evaluyerChebyshevJS_safe(seg.cz, nx), // Note: evaluerChebyshevJS pour z
         evaluerChebyshevJS(seg.cvx, nx), evaluerChebyshevJS(seg.cvy, nx), evaluerChebyshevJS(seg.cvz, nx)
     ];
 }
+
+function evaluerChebyshevJS_safe(c, x) {
+    return evaluerChebyshevJS(c, x);
+}
+
+function obtenirMagnitudeIntrinseque(nom) {
+    const mags = { "SOLEIL": -26.74, "LUNE": -12.74, "MERCURE": -0.42, "VENUS": -4.40, "MARS": -1.52, "JUPITER": -2.70, "SATURNE": -0.27 };
+    return mags[nom] || 0.0;
+    }
