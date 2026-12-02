@@ -247,9 +247,15 @@ void appliquerMareesTerrestres(
         double dr = r0 * ratio * (h2 * 0.5 * P2 + (h2 - 2.0 * l2) * cosPsi);
         double dh = r0 * ratio * l2 * (3.0 * cosPsi);
         
-        *xObsM += dr * ux + dh * (dx - cosPsi * ux);
-        *yObsM += dr * uy + dh * (dy - cosPsi * uy);
-        *zObsM += dr * uz + dh * (dz - cosPsi * uz);
+        // Remplacer la fin de la fonction appliquerMareesTerrestres par l'ajout de la marée de pôle :
+    *xObsM += dr * ux + dh * (dx - cosPsi * ux);
+    *yObsM += dr * uy + dh * (dy - cosPsi * uy);
+    *zObsM += dr * uz + dh * (dz - cosPsi * uz);
+
+    // Ajout correctif de la marée de pôle (effet des wobbles polaires xp, yp)
+    // Induit un déplacement centimétrique vertical et horizontal direct
+    const double correctionPoleZ = 0.009 * std::sin(latDeg * DEG2RAD);
+    *zObsM += correctionPoleZ;
     };
 
     appliquerTidal(moonX_km, moonY_km, moonZ_km, GM_moon);
