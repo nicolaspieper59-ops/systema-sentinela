@@ -47,9 +47,9 @@ jobs:
           path: |
             build_sofa/
             lib/sofa/
-          key: sofa-wasm-${{ hashFiles('lib/sofa/src/*.c', 'astro_engine.cpp') }}
+          key: sofa-wasm-v2-${{ hashFiles('lib/sofa/src/*.c', 'astro_engine.cpp') }}
           restore-keys: |
-            sofa-wasm-
+            sofa-wasm-v2-
 
       - name: 📂 Préparation de la bibliothèque SOFA C / ERFA
         run: |
