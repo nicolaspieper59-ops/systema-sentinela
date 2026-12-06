@@ -1,5 +1,5 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.71 - Unified & Cleaned)
+ * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.73 - Fully Corrected & Rigorous)
  */
 
 let jplMatrixData = null;
@@ -7,11 +7,15 @@ let wmmTableauCoeffs = null;
 let egmTableauCoeffs = null;
 let wasmPret = false;
 let wmmPret = false;
+let wasmContextPtr = null;
 let iersEopCourant = { xp_arcsec: 0.0, yp_arcsec: 0.0, ut1_utc_sec: -0.0547 };
 
 var Module = {
     onRuntimeInitialized: function() {
         wasmPret = true;
+        if (typeof Module._creerContextePersistant === 'function') {
+            wasmContextPtr = Module._creerContextePersistant();
+        }
         self.postMessage({ type: 'WORKER_READY' });
     }
 };
@@ -52,7 +56,7 @@ self.onmessage = function (e) {
                 break;
 
             case 'COMPUTE':
-                if (!wasmPret || !wmmPret || !wmmTableauCoeffs) return;
+                if (!wasmPret || !wmmPret || !wmmTableauCoeffs || !wasmContextPtr) return;
                 traiterCalculsWasmStricts(data);
                 break;
         }
@@ -145,13 +149,15 @@ function traiterCalculsWasmStricts(params) {
         geoidOndulationM = Module._calculerOndulationGeoideEGM(coords.lat, coords.lon);
     }
 
-    // 2. Extraction des positions géocentriques de la Terre et du Soleil pour les corrections relativistes
+    // 2. Extraction des positions géocentriques de la Terre, de la Lune et du Soleil
     const dataBodies = jplMatrixData.DATA;
     let terreSeg = trouverSegmentTchebychev(dataBodies["TERRE"] || dataBodies["EARTH"], tEphemerideSec);
     let soleilSeg = trouverSegmentTchebychev(dataBodies["SOLEIL"] || dataBodies["SUN"], tEphemerideSec);
+    let luneSeg = trouverSegmentTchebychev(dataBodies["LUNE"] || dataBodies["MOON"], tEphemerideSec);
 
     let terrePv = terreSeg ? evaluerSegmentJS(terreSeg, tEphemerideSec) : [0,0,0,0,0,0];
     let soleilPv = soleilSeg ? evaluerSegmentJS(soleilSeg, tEphemerideSec) : [0,0,0,0,0,0];
+    let lunePv = luneSeg ? evaluerSegmentJS(luneSeg, tEphemerideSec) : [0,0,0,0,0,0];
 
     const dSunEarthKm = Math.hypot(terrePv[0], terrePv[1], terrePv[2]);
     const dSunEarthUA = dSunEarthKm / 149597870.7;
@@ -170,36 +176,69 @@ function traiterCalculsWasmStricts(params) {
         const vz = pv[5] - terrePv[5];
 
         const corpsType = (nom === 'SOLEIL') ? 1 : (nom === 'LUNE' ? 2 : 0);
-        const resPtr = Module._malloc(320);
 
-        try {
-            Module._calculerDepuisECEF(
-                xICRF, yICRF, zICRF, vx, vy, vz,
-                terrePv[3], terrePv[4], terrePv[5],
-                coords.lat, coords.lon, coords.alt,
-                gastDeg * (Math.PI / 180.0), iersEopCourant.xp_arcsec, iersEopCourant.yp_arcsec,
-                meteo.tempC, meteo.presHpa, meteo.humiditePct, 0.15,
-                obtenirMagnitudeIntrinseque(nom), corpsType, dSunEarthUA, dSunEarthUA, seg.rayon_km || 1000.0,
-                365.25, 0.0167, obliquiteDeg, sunTrueLong,
-                soleilPv[0] - terrePv[0], soleilPv[1] - terrePv[1], soleilPv[2] - terrePv[2],
-                timestampSec, deltaTSeconds, resPtr
-            );
+        // Injection directe dans la structure persistante (zéro allocation par astre)
+        const baseOffset = wasmContextPtr;
+        const f64 = Module.HEAPF64;
+        const i32 = Module.HEAP32;
 
-            resultatsAstres[nom.toLowerCase()] = {
-                azim: Module.HEAPF64[resPtr >> 3],
-                elevationApparente: Module.HEAPF64[(resPtr >> 3) + 2],
-                raDeg: Module.HEAPF64[(resPtr >> 3) + 3],
-                decDeg: Module.HEAPF64[(resPtr >> 3) + 4],
-                distanceAu: Module.HEAPF64[(resPtr >> 3) + 5],
-                airMass: Module.HEAPF64[(resPtr >> 3) + 8],
-                magnitude: Module.HEAPF64[(resPtr >> 3) + 13],
-                angularDiamArcsec: Module.HEAPF64[(resPtr >> 3) + 19],
-                illuminatedFraction: Module.HEAPF64[(resPtr >> 3) + 21],
-                visibiliteCode: Module.HEAP32[(resPtr >> 3) + 26]
-            };
-        } finally {
-            Module._free(resPtr);
-        }
+        // AstroInputParams (offset 0)
+        f64[(baseOffset >> 3) + 0] = xICRF;
+        f64[(baseOffset >> 3) + 1] = yICRF;
+        f64[(baseOffset >> 3) + 2] = zICRF;
+        f64[(baseOffset >> 3) + 3] = vx;
+        f64[(baseOffset >> 3) + 4] = vy;
+        f64[(baseOffset >> 3) + 5] = vz;
+        f64[(baseOffset >> 3) + 6] = terrePv[3];
+        f64[(baseOffset >> 3) + 7] = terrePv[4];
+        f64[(baseOffset >> 3) + 8] = terrePv[5];
+        f64[(baseOffset >> 3) + 9] = coords.lat;
+        f64[(baseOffset >> 3) + 10] = coords.lon;
+        f64[(baseOffset >> 3) + 11] = coords.alt;
+        f64[(baseOffset >> 3) + 12] = gastDeg * (Math.PI / 180.0);
+        f64[(baseOffset >> 3) + 13] = iersEopCourant.xp_arcsec;
+        f64[(baseOffset >> 3) + 14] = iersEopCourant.yp_arcsec;
+        f64[(baseOffset >> 3) + 15] = meteo.tempC;
+        f64[(baseOffset >> 3) + 16] = meteo.presHpa;
+        f64[(baseOffset >> 3) + 17] = meteo.humiditePct;
+        f64[(baseOffset >> 3) + 18] = 0.15; // extinction
+        f64[(baseOffset >> 3) + 19] = obtenirMagnitudeIntrinseque(nom);
+        i32[(baseOffset >> 2) + 40] = corpsType;
+        f64[(baseOffset >> 3) + 21] = dSunEarthUA;
+        f64[(baseOffset >> 3) + 22] = dSunEarthUA;
+        f64[(baseOffset >> 3) + 23] = seg.rayon_km || 1000.0;
+        f64[(baseOffset >> 3) + 24] = 365.25;
+        f64[(baseOffset >> 3) + 25] = 0.0167;
+        f64[(baseOffset >> 3) + 26] = obliquiteDeg;
+        f64[(baseOffset >> 3) + 27] = sunTrueLong;
+        f64[(baseOffset >> 3) + 28] = soleilPv[0] - terrePv[0];
+        f64[(baseOffset >> 3) + 29] = soleilPv[1] - terrePv[1];
+        f64[(baseOffset >> 3) + 30] = soleilPv[2] - terrePv[2];
+        f64[(baseOffset >> 3) + 31] = lunePv[0] - terrePv[0];
+        f64[(baseOffset >> 3) + 32] = lunePv[1] - terrePv[1];
+        f64[(baseOffset >> 3) + 33] = lunePv[2] - terrePv[2];
+        f64[(baseOffset >> 3) + 34] = timestampSec;
+        f64[(baseOffset >> 3) + 35] = deltaTSeconds;
+
+        // Exécution du calcul optimisé via le contexte persistant
+        Module._executerCalculOptime(wasmContextPtr, 0.1);
+
+        // Lecture de la structure de sortie AstroResult (située juste après input dans la struct C++)
+        // Taille de AstroInputParams = 296 octets -> offset de sortie en double (>> 3) ~ 37
+        const outOffset = baseOffset + 296;
+
+        resultatsAstres[nom.toLowerCase()] = {
+            azim: f64[(outOffset >> 3) + 0],
+            elevationApparente: f64[(outOffset >> 3) + 2],
+            raDeg: f64[(outOffset >> 3) + 3],
+            decDeg: f64[(outOffset >> 3) + 4],
+            distanceAu: f64[(outOffset >> 3) + 5],
+            airMass: f64[(outOffset >> 3) + 8],
+            magnitude: f64[(outOffset >> 3) + 13],
+            angularDiamArcsec: f64[(outOffset >> 3) + 19],
+            illuminatedFraction: f64[(outOffset >> 3) + 21],
+            visibiliteCode: i32[(outOffset >> 2) + 52]
+        };
     });
 
     self.postMessage({
@@ -229,16 +268,16 @@ function evaluerSegmentJS(seg, tSec) {
     const x = (2.0 * tSec - (seg.t_start + seg.t_end)) / (seg.t_end - seg.t_start);
     const nx = Math.max(-1, Math.min(1, x));
     return [
-        evaluerChebyshevJS(seg.cx, nx), evaluerChebyshevJS(seg.cy, nx), evaluyerChebyshevJS_safe(seg.cz, nx), // Note: evaluerChebyshevJS pour z
-        evaluerChebyshevJS(seg.cvx, nx), evaluerChebyshevJS(seg.cvy, nx), evaluerChebyshevJS(seg.cvz, nx)
+        evaluerChebyshevJS(seg.cx, nx),
+        evaluerChebyshevJS(seg.cy, nx),
+        evaluerChebyshevJS(seg.cz, nx), // Correction de la coquille evaluyerChebyshevJS_safe
+        evaluerChebyshevJS(seg.cvx, nx),
+        evaluerChebyshevJS(seg.cvy, nx),
+        evaluerChebyshevJS(seg.cvz, nx)
     ];
-}
-
-function evaluerChebyshevJS_safe(c, x) {
-    return evaluerChebyshevJS(c, x);
 }
 
 function obtenirMagnitudeIntrinseque(nom) {
     const mags = { "SOLEIL": -26.74, "LUNE": -12.74, "MERCURE": -0.42, "VENUS": -4.40, "MARS": -1.52, "JUPITER": -2.70, "SATURNE": -0.27 };
     return mags[nom] || 0.0;
-    }
+            }
