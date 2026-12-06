@@ -59,20 +59,19 @@ jobs:
           GIT_TERMINAL_PROMPT=0 git clone --depth 1 https://github.com/liberfa/erfa.git lib/sofa_repo
           cp -r lib/sofa_repo/src/* lib/sofa/src/
           rm -rf lib/sofa_repo
-
           if [ -f "lib/sofa/src/erfa.h" ]; then
             cat << 'EOF' > lib/sofa/src/sofa.h
-#include "erfa.h"
-#define iauObl06 eraObl06
-#define iauGst06a eraGst06a
-#define iauAb eraAb
-#define iauRefco eraRefco
-#define iauC2t06a eraC2t06a
-#define iauC2i06a eraC2i06a
-#define iauEo06a eraEo06a
-#define iauEra00 eraEra00
-#define iauLd eraLd
-EOF
+          #include "erfa.h"
+          #define iauObl06 eraObl06
+          #define iauGst06a eraGst06a
+          #define iauAb eraAb
+          #define iauRefco eraRefco
+          #define iauC2t06a eraC2t06a
+          #define iauC2i06a eraC2i06a
+          #define iauEo06a eraEo06a
+          #define iauEra00 eraEra00
+          #define iauLd eraLd
+          EOF
           fi
 
           if [ -f "lib/sofa/src/erfam.h" ]; then
@@ -80,7 +79,7 @@ EOF
           else
             touch lib/sofa/src/sofam.h
           fi
-
+      
       - name: 🔨 Compilation C++ & SOFA vers WebAssembly (Wasm)
         run: |
           SRC_FILE=$([ -f "astro_engine.cpp" ] && echo "astro_engine.cpp" || echo "src/astro_engine.cpp")
