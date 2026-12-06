@@ -32,8 +32,13 @@ jobs:
     outputs:
       wasm_hash: ${{ steps.hash.outputs.checksum }}
     steps:
-      - name: 📥 Cloner le dépôt
-        uses: actions/checkout@v4
+    
+      - name: 📥 Téléchargement des données de référence
+        run: |
+          if [ ! -f "de440s.bsp" ] || [ $(wc -c < de440s.bsp) -lt 10000000 ]; then
+            curl -fsSL -L -o de440s.bsp https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp
+          fi
+          curl -fsSL -L -o finals2000A.all https://datacenter.iers.org/data/latestVersion/finals2000A.all
 
       - name: ⚙️ Configurer Emscripten SDK
         uses: mymindstorm/setup-emsdk@v14
