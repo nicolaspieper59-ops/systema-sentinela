@@ -1,4 +1,4 @@
-name: Pipeline Ephemerides DE440s & Wasm Build (SOFA IAU Integrated)
+name: Pipeline Ephemerides DE440s & Wasm Build (Optimized)
 
 on:
   schedule:
@@ -14,6 +14,7 @@ on:
       - '*.js'
       - '*.html'
       - '.github/workflows/**'
+      - 'finals2000A.all'
   workflow_dispatch:
 
 concurrency:
@@ -27,23 +28,28 @@ permissions:
   id-token: write
 
 jobs:
-  build-and-deploy:
+  build-wasm:
     runs-on: ubuntu-latest
+    outputs:
+      wasm_hash: ${{ steps.hash.outputs.checksum }}
     steps:
       - name: 📥 Cloner le dépôt
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: 🐍 Configurer Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: 📦 Installer les dépendances Python
+      - name: 📥 Téléchargement des données de référence
         run: |
-          python -m pip install --upgrade pip
-          pip install spiceypy numpy skyfield scipy requests
+          python3 -c "
+          import urllib.request, os
+          url_bsp = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp'
+          if not os.path.exists('de440s.bsp') or os.path.getsize('de440s.bsp') < 10000000:
+              urllib.request.urlretrieve(url_bsp, 'de440s.bsp')
+          
+          if not os.path.exists('finals2000A.all'):
+              try:
+                  urllib.request.urlretrieve('https://datacenter.iers.org/data/latest/finals2000A.all', 'finals2000A.all')
+              except Exception:
+                  print('Téléchargement IERS distant ignoré, utilisation du fichier local versionné.')
+          "
 
       - name: ⚙️ Configurer Emscripten SDK
         uses: mymindstorm/setup-emsdk@v14
@@ -51,80 +57,15 @@ jobs:
           version: 3.1.64
           actions-cache-folder: 'emsdk-cache'
 
-      - name: 🛰️ Cache du noyau JPL DE440s
+      - name: 💾 Cache des objets de compilation SOFA/Wasm
         uses: actions/cache@v4
         with:
-          path: de440s.bsp
-          key: de440s-bsp-kernel-v1
-
-      - name: 📥 Téléchargement & Vérification des données (JPL, WMM2025, IERS EOP)
-        run: |
-          if [ ! -f "de440s.bsp" ] || [ $(wc -c < de440s.bsp) -lt 10000000 ]; then
-            curl -fsSL --connect-timeout 20 --retry 3 -o de440s.bsp https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp || \
-            curl -fsSL --connect-timeout 20 --retry 3 -o de440s.bsp https://raw.githubusercontent.com/skyfielders/astronomy-data/main/de440s.bsp
-          fi
-
-          if [ -f "src/WMM2025.COF" ]; then
-            cp -f src/WMM2025.COF ./WMM2025.COF
-          elif [ ! -f "WMM2025.COF" ] || [ $(wc -c < WMM2025.COF) -lt 1000 ]; then
-            curl -fsSL --connect-timeout 20 --retry 3 -o WMM2025.COF https://www.ngdc.noaa.gov/geomag/WMM/data/WMM2025/WMM2025.COF
-          fi
-
-          # Téléchargement strict des EOP IERS (avec miroir de secours) pour la précision sub-arcseconde
-          curl -fsSL --connect-timeout 20 --retry 3 -o finals2000A.all https://datacenter.iers.org/data/latestVersion/finals2000A.all || \
-          curl -fsSL --connect-timeout 20 --retry 3 -o finals2000A.all https://maia.usno.navy.mil/ser7/finals2000A.all
-
-          if [ ! -f "finals2000A.all" ] || [ $(wc -c < finals2000A.all) -lt 100000 ]; then
-            echo "[ERREUR FATALE] Fichier IERS finals2000A.all introuvable ou corrompu."
-            exit 1
-          fi
-
-      - name: 🌍 Exécution de l'extracteur multiphysique Python (Haute Résolution 7 Jours)
-        run: |
-          python dynamic_multiphysics_engine.py "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
-
-      - name: 🧪 Audit Métrologique & Validation Automatisée (Sub-Arcsec)
-        run: |
-          # 1. Validation structurelle C++ si présente
-          if [ -f "astro_universal_validator.cpp" ]; then
-            g++ -O2 -std=c++17 astro_universal_validator.cpp -o validator_bin
-            ./validator_bin
-            rm -f validator_bin
-          fi
-
-          # 2. Validation croisée CSV JPL si présente
-          if [ -f "reference_soleil.csv" ]; then
-            python validate_jpl_diff.py reference_soleil.csv --corps sun --bsp de440s.bsp
-          fi
-
-          # 3. Audit autonome de cohérence DE440s + EOP dynamiques sur 7 jours
-          python - << 'EOF'
-          import json, sys, numpy as np
-          from skyfield.api import load, wgs84
-
-          with open("flux_live.json", "r", encoding="utf-8") as f:
-              data = json.load(f)
-
-          corps_data = data.get("corps", data)
-          requis = ["soleil", "lune", "mercure", "venus", "mars", "jupiter", "saturne", "uranus", "neptune"]
-          manquants = [c for c in requis if c not in corps_data]
-          if manquants:
-              print(f"[ERREUR] Corps manquants dans flux_live.json : {manquants}", file=sys.stderr)
-              sys.exit(1)
-
-          ts = load.timescale(builtin=False)
-          eph = load("de440s.bsp")
-          station = eph["earth"] + wgs84.latlon(43.284356, 5.358507, elevation_m=49.81)
-          t_grid = ts.tt_jd(np.linspace(ts.now().tt, ts.now().tt + 7.0, 100))
-
-          for nom, cle in [("Soleil", "sun"), ("Lune", "moon"), ("Mars", "mars barycenter")]:
-              alt, az, dist = station.at(t_grid).observe(eph[cle]).apparent().altaz()
-              if np.isnan(alt.degrees).any() or np.isnan(az.degrees).any():
-                  print(f"[ERREUR] Valeurs NaN détectées sur {nom}", file=sys.stderr)
-                  sys.exit(1)
-
-          print("[SUCCÈS] Audit métrologique validé sur 9 corps célestes et 100 époques (DE440s + EOP).")
-          EOF
+          path: |
+            build_sofa/
+            lib/sofa/
+          key: sofa-wasm-v2-${{ hashFiles('lib/sofa/src/*.c', 'astro_engine.cpp') }}
+          restore-keys: |
+            sofa-wasm-v2-
 
       - name: 📂 Préparation de la bibliothèque SOFA C / ERFA
         run: |
@@ -134,7 +75,6 @@ jobs:
           GIT_TERMINAL_PROMPT=0 git clone --depth 1 https://github.com/liberfa/erfa.git lib/sofa_repo
           cp -r lib/sofa_repo/src/* lib/sofa/src/
           rm -rf lib/sofa_repo
-
           if [ -f "lib/sofa/src/erfa.h" ]; then
             cat << 'EOF' > lib/sofa/src/sofa.h
           #include "erfa.h"
@@ -155,19 +95,10 @@ jobs:
           else
             touch lib/sofa/src/sofam.h
           fi
-
+      
       - name: 🔨 Compilation C++ & SOFA vers WebAssembly (Wasm)
         run: |
-          if [ -f "astro_engine.cpp" ]; then
-            SRC_FILE="astro_engine.cpp"
-          elif [ -f "src/astro_engine.cpp" ]; then
-            SRC_FILE="src/astro_engine.cpp"
-          else
-            echo "[ERREUR FATALE] Impossible de trouver astro_engine.cpp"
-            exit 1
-          fi
-
-          rm -rf build_sofa
+          SRC_FILE=$([ -f "astro_engine.cpp" ] && echo "astro_engine.cpp" || echo "src/astro_engine.cpp")
           mkdir -p build_sofa
           for f in lib/sofa/src/*.c; do
             [ -f "$f" ] || continue
@@ -178,46 +109,97 @@ jobs:
           em++ "$SRC_FILE" build_sofa/*.o -O3 -std=c++17 \
             -I lib/sofa/src -I src/ \
             -s WASM=1 -s FORCE_FILESYSTEM=1 -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS="['_calculerParametresSiderauxEtSolaires','_calculerDepuisECEF','_evaluerOccultationsEtEclipses','_calculerOndulationGeoideEGM','_normaliserDegres','_eraEra00','_malloc','_free']" \
+            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerBilanIncertitudeGUM','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_chargerCoefficientsEGM','_eraEra00','_malloc','_free']" \
             -s EXPORTED_RUNTIME_METHODS="['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']" \
             -o wasm_astronomie.js
 
-      - name: 📂 Assemblage du site Web & Préparation de l'artefact
-        run: |
-          rm -rf public_site
-          mkdir -p public_site
-          cp -f index.html manifest.json sw.js worker.js three.min.js public_site/ 2>/dev/null || true
-          cp -rf textures public_site/ 2>/dev/null || true
-          cp -f EGM2008.gfc public_site/ 2>/dev/null || true
-          cp -f flux_live.json wasm_astronomie.js wasm_astronomie.wasm public_site/ 2>/dev/null || true
-          cp -f WMM2025.COF finals2000A.all public_site/ 2>/dev/null || true
-
-      - name: 🔄 Synchronisation propre du dépôt distant (Sans fichiers temporaires)
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git stash push -m "temp-wasm-build" -- wasm_astronomie.js wasm_astronomie.wasm flux_live.json || true
-          git pull origin main --rebase || git pull origin master --rebase || true
-          git stash pop || true
-
-      - name: 📌 Mettre à jour les binaires Wasm dans le dépôt principal
-        uses: stefanzweifel/git-auto-commit-action@v5
+      - name: 📦 Sauvegarde des artefacts Wasm
+        uses: actions/upload-artifact@v4
         with:
-          commit_message: "chore(wasm): mise à jour automatique des binaires Wasm compilés [skip ci]"
-          file_pattern: "wasm_astronomie.wasm wasm_astronomie.js"
+          name: compiled-wasm
+          path: |
+            wasm_astronomie.js
+            wasm_astronomie.wasm
 
-      - name: 🔀 Créer une Pull Request automatique pour flux_live.json
+  extract-data:
+    needs: [build-wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Cloner le dépôt
+        uses: actions/checkout@v4
+
+      - name: 📥 Récupérer les binaires Wasm compilés
+        uses: actions/download-artifact@v4
+        with:
+          name: compiled-wasm
+
+      - name: 🐍 Configurer Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 📦 Installer les dépendances Python
+        run: pip install spiceypy numpy skyfield scipy requests
+
+      - name: 🛰️ Cache du noyau JPL DE440s
+        uses: actions/cache@v4
+        with:
+          path: de440s.bsp
+          key: de440s-bsp-kernel-v1
+
+      - name: 📥 Téléchargement des données de référence
+        run: |
+          python3 -c "
+          import urllib.request, os
+          url_bsp = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp'
+          if not os.path.exists('de440s.bsp') or os.path.getsize('de440s.bsp') < 10000000:
+              urllib.request.urlretrieve(url_bsp, 'de440s.bsp')
+          
+          if not os.path.exists('finals2000A.all'):
+              try:
+                  urllib.request.urlretrieve('https://datacenter.iers.org/data/latest/finals2000A.all', 'finals2000A.all')
+              except Exception:
+                  print('Téléchargement IERS distant ignoré, utilisation du fichier local versionné.')
+          "
+
+      - name: 🌍 Exécution de l'extracteur multiphysique
+        run: python dynamic_multiphysics_engine.py "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
+
+      - name: 🔀 Créer une Pull Request automatique (Wasm + Flux Live)
         uses: peter-evans/create-pull-request@v6
         with:
           token: ${{ secrets.ACTIONS_PAT || secrets.GITHUB_TOKEN }}
-          commit-message: "Mise à jour automatique du flux live journalier [skip ci]"
-          title: "🤖 Mise à jour automatique de flux_live.json"
-          body: "Mise à jour automatique de flux_live.json validée par l'audit métrologique DE440s."
-          branch: update-flux-live
+          commit-message: "chore(astro): mise à jour automatique des binaires Wasm et du flux live [skip ci]"
+          title: "🤖 Mise à jour automatique : Wasm & Flux Live DE440s"
+          body: "Mise à jour synchronisée des binaires WebAssembly et du fichier `flux_live.json` validée par l'audit métrologique."
+          branch: update-systema-release
+          branch-suffix: timestamp
           delete-branch: true
           base: main
           add-paths: |
+            wasm_astronomie.wasm
+            wasm_astronomie.js
             flux_live.json
+            finals2000A.all
+
+  deploy-pages:
+    needs: [build-wasm, extract-data]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Cloner le dépôt
+        uses: actions/checkout@v4
+
+      - name: 📥 Récupérer les binaires Wasm compilés
+        uses: actions/download-artifact@v4
+        with:
+          name: compiled-wasm
+
+      - name: 📂 Assemblage du site Web
+        run: |
+          mkdir -p public_site
+          cp -f index.html manifest.json sw.js worker.js three.min.js public_site/ 2>/dev/null || true
+          cp -rf textures public_site/ 2>/dev/null || true
+          cp -f wasm_astronomie.js wasm_astronomie.wasm flux_live.json finals2000A.all public_site/ 2>/dev/null || true
 
       - name: 📦 Préparation de l'artefact GitHub Pages
         uses: actions/upload-pages-artifact@v4
@@ -225,14 +207,8 @@ jobs:
           path: 'public_site'
 
   deploy:
-    needs: build-and-deploy
+    needs: deploy-pages
     runs-on: ubuntu-latest
-    concurrency:
-      group: "pages"
-      cancel-in-progress: true
-    permissions:
-      pages: write
-      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

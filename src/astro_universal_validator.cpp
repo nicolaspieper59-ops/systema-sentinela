@@ -26,8 +26,8 @@ void validerTousLesCorps(const std::string& cheminJson) {
 
     std::cout << "[INFO] Analyse structurelle du fichier " << cheminJson << " ...\n";
     
-    // Vérification basique de la présence du fichier et de sa taille
-    fichier.seekg(0, std::ios::end;
+    // Vérification basique de la présence du fichier et de sa taille (Correction de la parenthèse)
+    fichier.seekg(0, std::ios::end);
     size_t tailleFichier = fichier.tellg();
     if (tailleFichier < 100) {
         std::cerr << "[ERREUR] Le fichier JSON est vide ou corrompu.\n";

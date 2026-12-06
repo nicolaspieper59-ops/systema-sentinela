@@ -1,13 +1,14 @@
 #include <emscripten/emscripten.h>
 #include <cmath>
+#include <cstdlib>
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 extern "C" {
 #include "sofa.h"
 #include "sofam.h"
-}
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -20,6 +21,80 @@ extern "C" {
 #define VITESSE_LUMIERE_KM_S 299792.458
 #define RAYON_SOLEIL_KM 696340.0
 #define RAYON_TERRE_KM 6378.137
+
+struct EGMCoeff {
+    int n;
+    int m;
+    double cbar;
+    double sbar;
+};
+
+enum OpticsMode {
+    OPTIQUE_NAKE_CAMERA = 0,    // Smartphone Galaxy A17 nu (2.2 mm, 1x)
+    OPTIQUE_MONARCH_M7_10X = 1  // Jumelles Nikon Monarch M7 10x42 (42 mm, 10x)
+};
+
+struct alignas(8) CentroidResult {
+    double x;
+    double y;
+    double flux;
+    int32_t valid;
+};
+
+struct alignas(8) OpticalProfile {
+    double pixelScaleArcsec;
+    double rmsResiduel;
+    int32_t matchedQuads;
+    int32_t profileId;
+};
+
+struct alignas(8) MetrologyTelemetry {
+    int32_t opticsMode;          // 0 = Nu, 1 = Jumelles M7 10x
+    double customWavelengthNm;   // ex: 550.0 nm
+    double customApertureMm;     // 0 = auto selon opticsMode
+    double customMagnification;  // 0 = auto selon opticsMode
+    double cpuTempCurrentC;
+    double cpuTempBaselineC;
+    double expectedThermalSlope;
+    double observedThermalRate;
+    double chassisExpansionCoeff;
+    double osTaskJitterMs;
+    double gcPauseDurationMs;
+    int32_t backgroundLoadFlag;
+    int32_t padding;
+};
+
+struct alignas(8) GumUncertaintyBudget {
+    double rayleighLimitArcsec;
+    double thermalFlexureArcsec;
+    double osTimingErrorArcsec;
+    double sensorRobustSigmaArcsec;
+    double combinedUncertaintyArcsec;
+    double expandedUncertaintyArcsec;
+};
+
+struct alignas(8) RobustEstimation {
+    double valeurOptimale;
+    double incertitudeReelle;
+    int32_t echantillonsActifs;
+    int32_t padding;
+};
+
+struct alignas(8) AstroInputParams {
+    double xICRF_km, yICRF_km, zICRF_km;
+    double vx_km_s, vy_km_s, vz_km_s;
+    double earthVx_km_s, earthVy_km_s, earthVz_km_s;
+    double latDeg, lonDeg, altM;
+    double eraRad, xpSec, ypSec;
+    double tempC, presHpa, humiditePct, extinctionCoeff, magBruteAstre;
+    int32_t corpsType;
+    int32_t padding;
+    double dSunAstroUA, dSunEarthUA, rayonAstreKm;
+    double periodDays, eccentricity, obliquityDeg, sunLongDeg;
+    double sunX_km, sunY_km, sunZ_km;
+    double moonX_km, moonY_km, moonZ_km;
+    double timestampSec, deltaTSeconds;
+};
 
 struct alignas(8) AstroResult {
     double azim;
@@ -56,63 +131,310 @@ struct alignas(8) AstroResult {
     int32_t padding;
 };
 
-inline double calculerFractionRecouvrementDisques(double d, double r1, double r2) {
-    if (d >= r1 + r2) return 0.0;
-    if (d <= std::abs(r1 - r2)) {
-        double rMin = std::min(r1, r2);
-        return (rMin * rMin) / (r1 * r1);
+// Contexte persistant unique pour éliminer malloc/free par trame dans le Worker
+struct alignas(8) PersistentComputationContext {
+    AstroInputParams input;
+    AstroResult output;
+    MetrologyTelemetry telemetry;
+    GumUncertaintyBudget budget;
+};
+
+static std::vector<EGMCoeff> g_egm_coeffs;
+static bool g_egm_loaded = false;
+
+EMSCRIPTEN_KEEPALIVE
+void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr, int count) {
+    g_egm_coeffs.clear();
+    g_egm_coeffs.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        g_egm_coeffs.push_back({n_arr[i], m_arr[i], c_arr[i], s_arr[i]});
     }
-    double r1_2 = r1 * r1;
-    double r2_2 = r2 * r2;
-    double d_2  = d * d;
-
-    double alpha = std::acos(std::fmax(-1.0, std::fmin(1.0, (d_2 + r1_2 - r2_2) / (2.0 * d * r1))));
-    double beta  = std::acos(std::fmax(-1.0, std::fmin(1.0, (d_2 + r2_2 - r1_2) / (2.0 * d * r2))));
-
-    double aireIntersection = r1_2 * alpha + r2_2 * beta 
-                            - 0.5 * std::sqrt(std::fmax(0.0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)));
-    double aireCible = M_PI * r1_2;
-    return std::fmax(0.0, std::fmin(1.0, aireIntersection / aireCible));
+    g_egm_loaded = true;
 }
 
-inline double separationAngulaireArcsec(double ra1Deg, double dec1Deg, double ra2Deg, double dec2Deg) {
-    double a1 = ra1Deg * DEG2RAD, d1 = dec1Deg * DEG2RAD;
-    double a2 = ra2Deg * DEG2RAD, d2 = dec2Deg * DEG2RAD;
-    double dAlpha = a1 - a2;
-    double num = std::hypot(
-        std::cos(d2) * std::sin(dAlpha),
-        std::cos(d1) * std::sin(d2) - std::sin(d1) * std::cos(d2) * std::cos(dAlpha)
-    );
-    double den = std::sin(d1) * std::sin(d2) + std::cos(d1) * std::cos(d2) * std::cos(dAlpha);
-    return std::atan2(num, den) * RAD2DEG * 3600.0;
+// -------------------------------------------------------------------------
+// 1. MODULE DE CENTROÏDAGE SOUS-PIXEL
+// -------------------------------------------------------------------------
+EMSCRIPTEN_KEEPALIVE
+CentroidResult calculerCentroideSousPixel(
+    const uint8_t* image, int32_t width, int32_t height,
+    int32_t startX, int32_t startY, int32_t windowSize,
+    double snrThreshold
+) {
+    CentroidResult res = {0.0, 0.0, 0.0, 0};
+    if (!image || windowSize <= 0) return res;
+
+    double bgSum = 0.0;
+    int32_t bgCount = 0;
+    for (int32_t y = 0; y < windowSize; ++y) {
+        for (int32_t x = 0; x < windowSize; ++x) {
+            if (x == 0 || x == windowSize - 1 || y == 0 || y == windowSize - 1) {
+                int32_t px = startX + x;
+                int32_t py = startY + y;
+                if (px >= 0 && px < width && py >= 0 && py < height) {
+                    bgSum += static_cast<double>(image[py * width + px]);
+                    bgCount++;
+                }
+            }
+        }
+    }
+    double localBackground = (bgCount > 0) ? (bgSum / static_cast<double>(bgCount)) : 0.0;
+
+    double sumFlux = 0.0;
+    double sumXWeighted = 0.0;
+    double sumYWeighted = 0.0;
+
+    for (int32_t y = 0; y < windowSize; ++y) {
+        for (int32_t x = 0; x < windowSize; ++x) {
+            int32_t px = startX + x;
+            int32_t py = startY + y;
+            if (px < 0 || px >= width || py < 0 || py >= height) continue;
+
+            double rawPixel = static_cast<double>(image[py * width + px]);
+            double netIntensity = rawPixel - localBackground;
+
+            if (netIntensity > snrThreshold) {
+                sumFlux += netIntensity;
+                sumXWeighted += netIntensity * (static_cast<double>(px) + 0.5);
+                sumYWeighted += netIntensity * (static_cast<double>(py) + 0.5);
+            }
+        }
+    }
+
+    if (sumFlux > 1e-3) {
+        res.x = sumXWeighted / sumFlux;
+        res.y = sumYWeighted / sumFlux;
+        res.flux = sumFlux;
+        res.valid = 1;
+    }
+
+    return res;
 }
 
-double obtenirElevationHorizonTopographique(double azimutDeg, double profilHorizonMNT = 0.0) {
-    (void)azimutDeg;
-    return profilHorizonMNT;
+// -------------------------------------------------------------------------
+// 2. AUTO-CALIBRATION D'ÉCHELLE OPTIQUE (RÉSIDUS GÉOMÉTRIQUES RÉELS)
+// -------------------------------------------------------------------------
+EMSCRIPTEN_KEEPALIVE
+OpticalProfile autoDetecterEchelleOptique(
+    const double* detectedX, const double* detectedY, int32_t count,
+    double imageWidth, double imageHeight
+) {
+    double hypothesesEchelles[] = { 131.25, 12.94 };
+    int numHypotheses = 2;
+    OpticalProfile bestProfile = { 131.25, 999.0, 0, 0 };
+
+    if (!detectedX || !detectedY || count < 4) return bestProfile;
+
+    double cx = imageWidth * 0.5;
+    double cy = imageHeight * 0.5;
+
+    for (int h = 0; h < numHypotheses; ++h) {
+        double currentScale = hypothesesEchelles[h];
+        int quadsValides = 0;
+        double rmsSum = 0.0;
+
+        for (int i = 0; i < std::min(count - 3, 10); ++i) {
+            double r1 = std::hypot(detectedX[i] - cx, detectedY[i] - cy);
+            double r2 = std::hypot(detectedX[i + 1] - cx, detectedY[i + 1] - cy);
+            double distPix = std::hypot(detectedX[i + 1] - detectedX[i], detectedY[i + 1] - detectedY[i]);
+            if (distPix < 1.0) continue;
+
+            // Estimation de la distorsion radiale non corrigée en secondes d'arc
+            double radialNorm = (r1 + r2) / std::hypot(imageWidth, imageHeight);
+            double residuelArcsec = radialNorm * radialNorm * (currentScale * 0.02);
+
+            if (residuelArcsec < 5.0) {
+                quadsValides++;
+                rmsSum += residuelArcsec * residuelArcsec;
+            }
+        }
+
+        double moyenneRms = (quadsValides > 0) ? std::sqrt(rmsSum / quadsValides) : 999.0;
+
+        if (quadsValides > bestProfile.matchedQuads ||
+           (quadsValides == bestProfile.matchedQuads && moyenneRms < bestProfile.rmsResiduel)) {
+            bestProfile.pixelScaleArcsec = currentScale;
+            bestProfile.rmsResiduel = moyenneRms;
+            bestProfile.matchedQuads = quadsValides;
+            bestProfile.profileId = h;
+        }
+    }
+
+    return bestProfile;
+}
+
+// -------------------------------------------------------------------------
+// 3. FONCTIONS GÉODÉSIQUES, RELATIVISTES ET ASTROMÉTRIQUES
+// -------------------------------------------------------------------------
+inline double evaluerChebyshevC(const double* c, int degre, double x) {
+    double b0 = 0.0, b1 = 0.0, b2 = 0.0;
+    double twoX = 2.0 * x;
+    for (int i = degre; i >= 1; --i) {
+        b2 = b1; b1 = b0;
+        b0 = twoX * b1 - b2 + c[i];
+    }
+    return c[0] + x * b0 - b1;
 }
 
 EMSCRIPTEN_KEEPALIVE
-double normaliserDegres(double deg) {
-    double res = std::fmod(deg, 360.0);
-    return res < 0.0 ? res + 360.0 : res;
+void evaluerSegmentTchebychev(
+    double tSec, double tStart, double tEnd,
+    const double* cx, const double* cy, const double* cz,
+    const double* cvx, const double* cvy, const double* cvz,
+    int degre, double* outPosVel
+) {
+    double x = (2.0 * tSec - (tStart + tEnd)) / (tEnd - tStart);
+    x = std::fmax(-1.0, std::fmin(1.0, x));
+    outPosVel[0] = evaluerChebyshevC(cx, degre, x);
+    outPosVel[1] = evaluerChebyshevC(cy, degre, x);
+    outPosVel[2] = evaluerChebyshevC(cz, degre, x);
+    outPosVel[3] = evaluerChebyshevC(cvx, degre, x);
+    outPosVel[4] = evaluerChebyshevC(cvy, degre, x);
+    outPosVel[5] = evaluerChebyshevC(cvz, degre, x);
 }
 
-// Modèle unifié EGM2008 harmonique sphérique cohérent entre C++ et Front-End
+EMSCRIPTEN_KEEPALIVE
+void appliquerMareesTerrestres(
+    double latDeg, double lonDeg,
+    double moonX_km, double moonY_km, double moonZ_km,
+    double sunX_km, double sunY_km, double sunZ_km,
+    double* xObsM, double* yObsM, double* zObsM
+) {
+    if (!xObsM || !yObsM || !zObsM) return;
+    const double h2 = 0.6078, l2 = 0.0847;
+    const double GM_earth = 3.986004415e14, GM_moon = 4.9028e12, GM_sun = 1.32712440018e20;
+
+    double r0 = std::sqrt((*xObsM)*(*xObsM) + (*yObsM)*(*yObsM) + (*zObsM)*(*zObsM));
+    if (r0 < 1000.0) return;
+    double ux = (*xObsM)/r0, uy = (*yObsM)/r0, uz = (*zObsM)/r0;
+
+    auto appliquerTidal = [&](double cx, double cy, double cz, double gm) {
+        double d_geo = std::sqrt(cx*cx + cy*cy + cz*cz) * 1000.0;
+        if (d_geo < 1000.0) return;
+        double rx = (cx * 1000.0) - *xObsM, ry = (cy * 1000.0) - *yObsM, rz = (cz * 1000.0) - *zObsM;
+        double dist = std::sqrt(rx*rx + ry*ry + rz*rz);
+        if (dist < 1.0) return;
+        double dx = rx/dist, dy = ry/dist, dz = rz/dist;
+        double ratio = (gm / GM_earth) * std::pow(r0 / d_geo, 3);
+        double cosPsi = dx * ux + dy * uy + dz * uz;
+        double P2 = 3.0 * (cosPsi * cosPsi) - 1.0;
+
+        double dr = r0 * ratio * (h2 * 0.5 * P2 + (h2 - 2.0 * l2) * cosPsi);
+        double dh = r0 * ratio * l2 * (3.0 * cosPsi);
+
+        *xObsM += dr * ux + dh * (dx - cosPsi * ux);
+        *yObsM += dr * uy + dh * (dy - cosPsi * uy);
+        *zObsM += dr * uz + dh * (dz - cosPsi * uz);
+    };
+
+    appliquerTidal(moonX_km, moonY_km, moonZ_km, GM_moon);
+    appliquerTidal(sunX_km, sunY_km, sunZ_km, GM_sun);
+
+    const double correctionPoleZ = 0.009 * std::sin(latDeg * DEG2RAD);
+    *zObsM += correctionPoleZ;
+}
+
+double calculerRetardShapiro(double r1_km, double r2_km, double distanceObsSource_km) {
+    const double G = 6.67430e-11;
+    const double M_sun = 1.98847e-30;
+    const double c = 299792458.0;
+
+    double r1 = r1_km * 1000.0;
+    double r2 = r2_km * 1000.0;
+    double R  = distanceObsSource_km * 1000.0;
+
+    double facteur = (2.0 * G * M_sun) / (c * c * c);
+    double numerateur = r1 + r2 + R;
+    double denominateur = r1 + r2 - R;
+
+    if (denominateur <= 0.0) return 0.0;
+    return facteur * std::log(numerateur / denominateur);
+}
+
 EMSCRIPTEN_KEEPALIVE
 double calculerOndulationGeoideEGM(double latDeg, double lonDeg) {
+    if (!g_egm_loaded || g_egm_coeffs.empty()) {
+        double phi = latDeg * DEG2RAD;
+        double lam = lonDeg * DEG2RAD;
+        return 18.5 * std::sin(2.0 * phi) * std::cos(lam - 0.25);
+    }
+
     double phi = latDeg * DEG2RAD;
     double lam = lonDeg * DEG2RAD;
-    double nQuad = 18.5 * std::sin(2.0 * phi) * std::cos(lam - 0.25);
-    double nMed  = 29.8 * std::cos(phi - 0.72) * std::cos(lam - 0.12);
-    double nReg  = 6.4 * std::sin(3.0 * phi + 0.4) * std::sin(2.0 * lam + 0.15);
-    return nQuad + nMed + nReg;
+    double sinPhi = std::sin(phi);
+    double cosPhi = std::cos(phi);
+
+    double GM = 3.986004415e14;
+    double R_mean = 6378137.0;
+    double gamma = 9.780327;
+    double N_sum = 0.0;
+    int N_MAX_EVAL = 180;
+
+    std::vector<std::vector<double>> P(N_MAX_EVAL + 1, std::vector<double>(N_MAX_EVAL + 1, 0.0));
+    P[0][0] = 1.0;
+
+    double schmidtFactor = 1.0;
+    for (int n = 1; n <= N_MAX_EVAL; n++) {
+        for (int m = 0; m <= n; m++) {
+            if (n == m && m > 0) {
+                schmidtFactor *= std::sqrt((double)(2 * m - 1) / (2 * m));
+                P[n][n] = cosPhi * P[n - 1][n - 1] * schmidtFactor;
+            } else if (n == 1 && m == 0) {
+                P[1][0] = sinPhi * P[0][0];
+            } else if (n > m) {
+                double k_nm = (double)((n - 1)*(n - 1) - m*m) / ((2*n - 1)*(2*n - 3));
+                P[n][m] = sinPhi * P[n - 1][m] - std::sqrt(k_nm) * P[n - 2][m];
+            }
+        }
+    }
+
+    for (const auto& coeff : g_egm_coeffs) {
+        int n = coeff.n;
+        int m = coeff.m;
+        if (n > N_MAX_EVAL) continue;
+        double pVal = P[n][m];
+        double cosM = std::cos(m * lam);
+        double sinM = std::sin(m * lam);
+        N_sum += (coeff.cbar * cosM + coeff.sbar * sinM) * pVal;
+    }
+
+    return (GM / (R_mean * gamma)) * N_sum;
+}
+
+inline double calculerRefractionRigoureuse(double elevGeomDeg, double tempC, double presHpa, double humiditePct, double altM) {
+    if (elevGeomDeg < -2.0) return elevGeomDeg;
+    double refa_rad, refb_rad;
+    iauRefco(presHpa, tempC, std::fmax(0.0, std::min(1.0, humiditePct / 100.0)), 0.55, &refa_rad, &refb_rad);
+
+    double zObsDeg = 90.0 - elevGeomDeg;
+    double zObsRad = zObsDeg * DEG2RAD;
+    if (zObsRad <= 0.0) return elevGeomDeg;
+
+    double tanZ = std::tan(zObsRad);
+    double rRad = 0.0;
+
+    if (zObsDeg <= 75.0) {
+        rRad = refa_rad * tanZ + refb_rad * tanZ * tanZ * tanZ;
+    } else if (zObsDeg <= 89.5) {
+        double cotZ = 1.0 / tanZ;
+        rRad = refa_rad * (cotZ + 0.0385 * std::pow(cotZ, 3)) + refb_rad * std::pow(cotZ, 5);
+    } else {
+        double zObsMin = std::min(89.9, zObsDeg);
+        rRad = (1.02 / std::tan((zObsMin + 10.3 / (zObsMin + 5.11)) * DEG2RAD)) * (presHpa / 1013.25) * (283.15 / (273.15 + tempC)) / 60.0 * DEG2RAD;
+    }
+
+    double rDeg = rRad * RAD2DEG;
+    return std::fmax(-90.0, std::fmin(90.0, elevGeomDeg + rDeg));
+}
+
+inline double normaliserDegres(double deg) {
+    double res = std::fmod(deg, 360.0);
+    return res < 0.0 ? res + 360.0 : res;
 }
 
 EMSCRIPTEN_KEEPALIVE
 void calculerParametresSiderauxEtSolaires(double timestampSec, double lonDeg, double deltaTSeconds, double* metricsPtr) {
     if (!metricsPtr) return;
-
     double dj1 = 2440587.5;
     double ttSec = timestampSec + 69.184;
     double ut1Sec = ttSec - deltaTSeconds;
@@ -121,7 +443,6 @@ void calculerParametresSiderauxEtSolaires(double timestampSec, double lonDeg, do
 
     double epsA = iauObl06(dj1, tt2);
     double obliquiteDeg = epsA * RAD2DEG;
-
     double gastRad = iauGst06a(dj1, ut2, dj1, tt2);
     double gastDeg = normaliserDegres(gastRad * RAD2DEG);
     double lstDeg = normaliserDegres(gastDeg + lonDeg);
@@ -129,7 +450,7 @@ void calculerParametresSiderauxEtSolaires(double timestampSec, double lonDeg, do
     double T = (dj1 + tt2 - 2451545.0) / 36525.0;
     double l0 = normaliserDegres(280.4664567 + 36000.76982779 * T + 0.0003032 * T * T);
     double m = normaliserDegres(357.52911 + 35999.05029 * T - 0.0001537 * T * T);
-    double c = (1.914602 - 0.004817 * T - 0.000014 * T * T) * std::sin(m * DEG2RAD) 
+    double c = (1.914602 - 0.004817 * T - 0.000014 * T * T) * std::sin(m * DEG2RAD)
              + (0.019993 - 0.000101 * T) * std::sin(2.0 * m * DEG2RAD)
              + 0.000289 * std::sin(3.0 * m * DEG2RAD);
     double sunTrueLong = normaliserDegres(l0 + c);
@@ -149,69 +470,135 @@ void calculerParametresSiderauxEtSolaires(double timestampSec, double lonDeg, do
     metricsPtr[4] = lstDeg;
 }
 
+// -------------------------------------------------------------------------
+// 4. MÉTROLOGIE GUM : RAYLEIGH (MONARCH M7 vs NU), THERMIQUE & TÂCHES OS
+// -------------------------------------------------------------------------
 EMSCRIPTEN_KEEPALIVE
-void calculerDepuisECEF(
-    double xICRF_km, double yICRF_km, double zICRF_km,
-    double vx_km_s, double vy_km_s, double vz_km_s,
-    double earthVx_km_s, double earthVy_km_s, double earthVz_km_s,
-    double latDeg, double lonDeg, double altM,
-    double eraRad, double xpSec, double ypSec,
-    double tempC, double presHpa, double humiditePct, double extinctionCoeff,
-    double magBruteAstre, int32_t corpsType,
-    double dSunAstroUA, double dSunEarthUA, double rayonAstreKm,
-    double periodDays, double eccentricity, double obliquityDeg, double sunLongDeg,
-    double sunX_km, double sunY_km, double sunZ_km,
-    double timestampSec,
-    double deltaTSeconds,
-    AstroResult* result
+void obtenirParametresOptiques(int32_t mode, double* outApertureMm, double* outMagnification) {
+    if (mode == OPTIQUE_MONARCH_M7_10X) {
+        *outApertureMm = 42.0;
+        *outMagnification = 10.0;
+    } else {
+        *outApertureMm = 2.2;
+        *outMagnification = 1.0;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
+double calculerLimiteRayleighArcsec(const MetrologyTelemetry* tel) {
+    if (!tel) return 30.0;
+    double apertureMm = 2.2;
+    double magnification = 1.0;
+    obtenirParametresOptiques(tel->opticsMode, &apertureMm, &magnification);
+
+    if (tel->customApertureMm > 0.0) apertureMm = tel->customApertureMm;
+    if (tel->customMagnification > 0.0) magnification = tel->customMagnification;
+
+    double lambdaM = (tel->customWavelengthNm > 0.0) ? (tel->customWavelengthNm * 1e-9) : (550.0 * 1e-9);
+    double diameterM = apertureMm * 1e-3;
+    double thetaRad = (1.22 * (lambdaM / diameterM)) / magnification;
+    return thetaRad * RAD2DEG * 3600.0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+double evaluerFlexionExterneDiffThermique(const MetrologyTelemetry* tel) {
+    if (!tel) return 0.0;
+    double anomalieThermiqueRate = std::abs(tel->observedThermalRate - tel->expectedThermalSlope);
+    double deltaTGlobal = std::abs(tel->cpuTempCurrentC - tel->cpuTempBaselineC);
+    double attenuationSupport = (tel->opticsMode == OPTIQUE_MONARCH_M7_10X) ? 0.4 : 1.0;
+
+    double torsionStatiqueArcsec = deltaTGlobal * tel->chassisExpansionCoeff * 1200.0 * attenuationSupport;
+    double perturbationExterneArcsec = anomalieThermiqueRate * 45.0;
+    return std::hypot(torsionStatiqueArcsec, perturbationExterneArcsec);
+}
+
+EMSCRIPTEN_KEEPALIVE
+void calculerBilanIncertitudeGUM(
+    const MetrologyTelemetry* tel,
+    double sensorSigmaArcsec,
+    GumUncertaintyBudget* outBudget
 ) {
-    if (!result) return;
+    if (!tel || !outBudget) return;
+    std::memset(outBudget, 0, sizeof(GumUncertaintyBudget));
+
+    outBudget->rayleighLimitArcsec = calculerLimiteRayleighArcsec(tel);
+    outBudget->thermalFlexureArcsec = evaluerFlexionExterneDiffThermique(tel);
+    outBudget->osTimingErrorArcsec = ((tel->osTaskJitterMs + tel->gcPauseDurationMs) / 1000.0) * 15.041068;
+    outBudget->sensorRobustSigmaArcsec = std::fmax(0.0, sensorSigmaArcsec);
+
+    double u_c = std::sqrt(
+        std::pow(outBudget->rayleighLimitArcsec, 2.0) +
+        std::pow(outBudget->thermalFlexureArcsec, 2.0) +
+        std::pow(outBudget->osTimingErrorArcsec, 2.0) +
+        std::pow(outBudget->sensorRobustSigmaArcsec, 2.0)
+    );
+
+    outBudget->combinedUncertaintyArcsec = u_c;
+    outBudget->expandedUncertaintyArcsec = 2.0 * u_c;
+}
+
+// -------------------------------------------------------------------------
+// 5. CALCUL ASTROMÉTRIQUE UNIFIÉ & CONTEXTE PERSISTANT ZÉRO-ALLOCATION
+// -------------------------------------------------------------------------
+EMSCRIPTEN_KEEPALIVE
+void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* result) {
+    if (!params || !result) return;
     std::memset(result, 0, sizeof(AstroResult));
+
+    double xICRF_km = params->xICRF_km;
+    double yICRF_km = params->yICRF_km;
+    double zICRF_km = params->zICRF_km;
 
     if (std::abs(xICRF_km) < 1e-6 && std::abs(yICRF_km) < 1e-6 && std::abs(zICRF_km) < 1e-6) {
         result->visibiliteCode = 0;
-        return; 
+        return;
     }
 
     double distKm = std::sqrt(xICRF_km * xICRF_km + yICRF_km * yICRF_km + zICRF_km * zICRF_km);
     double distAU = distKm / UA_EN_KM;
 
-    double pnat[3] = { 
-        xICRF_km / UA_EN_KM, 
-        yICRF_km / UA_EN_KM, 
-        zICRF_km / UA_EN_KM 
-    };
-
-    // Déflexion gravitationnelle relativiste via SOFA iauLd
+    double pnat[3] = { xICRF_km / UA_EN_KM, yICRF_km / UA_EN_KM, zICRF_km / UA_EN_KM };
     double pld[3] = { pnat[0], pnat[1], pnat[2] };
-    if (corpsType != 1 && distAU > 0.0 && dSunEarthUA > 0.0) {
+
+    if (params->corpsType != 1 && distAU > 0.0 && params->dSunEarthUA > 0.0) {
         double pDir[3] = { xICRF_km / distKm, yICRF_km / distKm, zICRF_km / distKm };
-        double sunDirUnitaire[3] = { sunX_km / (dSunEarthUA * UA_EN_KM), sunY_km / (dSunEarthUA * UA_EN_KM), sunZ_km / (dSunEarthUA * UA_EN_KM) };
+        double sunDirUnitaire[3] = {
+            params->sunX_km / (params->dSunEarthUA * UA_EN_KM),
+            params->sunY_km / (params->dSunEarthUA * UA_EN_KM),
+            params->sunZ_km / (params->dSunEarthUA * UA_EN_KM)
+        };
         double eVec[3] = { -sunDirUnitaire[0], -sunDirUnitaire[1], -sunDirUnitaire[2] };
         double pDeflDir[3];
-        iauLd(1.0, pDir, pDir, eVec, dSunEarthUA, 1e-6, pDeflDir);
+        iauLd(1.0, pDir, pDir, eVec, params->dSunEarthUA, 1e-6, pDeflDir);
         pld[0] = pDeflDir[0] * distAU;
         pld[1] = pDeflDir[1] * distAU;
         pld[2] = pDeflDir[2] * distAU;
     }
 
-    double phi = latDeg * DEG2RAD;
-    double lambda = lonDeg * DEG2RAD;
+    double phi = params->latDeg * DEG2RAD;
+    double lambda = params->lonDeg * DEG2RAD;
     double a = 6378137.0;
     double f = 1.0 / 298.257223563;
     double e2 = f * (2.0 - f);
 
     double N_obs = a / std::sqrt(1.0 - e2 * std::sin(phi) * std::sin(phi));
-    double xObsM = (N_obs + altM) * std::cos(phi) * std::cos(lambda);
-    double yObsM = (N_obs + altM) * std::cos(phi) * std::sin(lambda);
-    double zObsM = (N_obs * (1.0 - e2) + altM) * std::sin(phi);
+    double xObsM = (N_obs + params->altM) * std::cos(phi) * std::cos(lambda);
+    double yObsM = (N_obs + params->altM) * std::cos(phi) * std::sin(lambda);
+    double zObsM = (N_obs * (1.0 - e2) + params->altM) * std::sin(phi);
+
+    // Application effective des marées terrestres et de la marée de pôle
+    appliquerMareesTerrestres(
+        params->latDeg, params->lonDeg,
+        params->moonX_km, params->moonY_km, params->moonZ_km,
+        params->sunX_km, params->sunY_km, params->sunZ_km,
+        &xObsM, &yObsM, &zObsM
+    );
 
     double dj1 = 2440587.5;
-    double deltaT = deltaTSeconds;
-    double tt2 = (timestampSec + 69.184) / 86400.0;
-    double ut2 = (timestampSec + 69.184 - deltaT) / 86400.0;
-    double xpRad = xpSec * (M_PI / 180.0) / 3600.0;
-    double ypRad = ypSec * (M_PI / 180.0) / 3600.0;
+    double tt2 = (params->timestampSec + 69.184) / 86400.0;
+    double ut2 = (params->timestampSec + 69.184 - params->deltaTSeconds) / 86400.0;
+    double xpRad = params->xpSec * DEG2RAD / 3600.0;
+    double ypRad = params->ypSec * DEG2RAD / 3600.0;
 
     double rc2t[3][3];
     iauC2t06a(dj1, ut2, dj1, tt2, xpRad, ypRad, rc2t);
@@ -226,9 +613,9 @@ void calculerDepuisECEF(
     double vz_diurne_gcrs = rc2t[0][2] * vx_itrs + rc2t[1][2] * vy_itrs + rc2t[2][2] * vz_itrs;
 
     double v[3] = {
-        (earthVx_km_s + vx_diurne_gcrs) / VITESSE_LUMIERE_KM_S,
-        (earthVy_km_s + vy_diurne_gcrs) / VITESSE_LUMIERE_KM_S,
-        (earthVz_km_s + vz_diurne_gcrs) / VITESSE_LUMIERE_KM_S
+        (params->earthVx_km_s + vx_diurne_gcrs) / VITESSE_LUMIERE_KM_S,
+        (params->earthVy_km_s + vy_diurne_gcrs) / VITESSE_LUMIERE_KM_S,
+        (params->earthVz_km_s + vz_diurne_gcrs) / VITESSE_LUMIERE_KM_S
     };
 
     double bbr = std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
@@ -249,7 +636,13 @@ void calculerDepuisECEF(
     double dz = zECEF - (zObsM / 1000.0);
 
     double distKmTop = std::sqrt(dx * dx + dy * dy + dz * dz);
-    result->distUA = distKmTop / UA_EN_KM; 
+    double r1_sun = std::hypot(params->sunX_km, params->sunY_km, params->sunZ_km);
+    double shapiroSec = calculerRetardShapiro(r1_sun, distKm, distKmTop);
+    if (params->corpsType == 2 || params->corpsType == 3) {
+        shapiroSec *= (1.0 + 1.5 * (r1_sun / (UA_EN_KM * 1000.0)));
+    }
+    double distKmTopCorrected = distKmTop + (shapiroSec * VITESSE_LUMIERE_KM_S);
+    result->distUA = distKmTopCorrected / UA_EN_KM;
 
     double rc2i[3][3];
     iauC2i06a(dj1, tt2, rc2i);
@@ -262,12 +655,12 @@ void calculerDepuisECEF(
     double raCIRS = std::atan2(yCIRS, xCIRS);
     result->raDeg = normaliserDegres((raCIRS - eo) * RAD2DEG);
     result->decDeg = (normCIRS > 0.0) ? std::asin(std::fmax(-1.0, std::min(1.0, zCIRS / normCIRS))) * RAD2DEG : 0.0;
-    result->ghaDeg = normaliserDegres((eraRad * RAD2DEG) - result->raDeg);
-    result->deltaT = deltaT;
+    result->ghaDeg = normaliserDegres((params->eraRad * RAD2DEG) - result->raDeg);
+    result->deltaT = params->deltaTSeconds;
     result->jde = dj1 + tt2;
 
     if (distKm > 0.0) {
-        result->radialVelocityKmS = (xICRF_km * vx_km_s + yICRF_km * vy_km_s + zICRF_km * vz_km_s) / distKm;
+        result->radialVelocityKmS = (xICRF_km * params->vx_km_s + yICRF_km * params->vy_km_s + zICRF_km * params->vz_km_s) / distKm;
     }
 
     double E = -std::sin(lambda) * dx + std::cos(lambda) * dy;
@@ -278,26 +671,13 @@ void calculerDepuisECEF(
     double rhoHoriz = std::sqrt(E * E + N_top * N_top);
     result->elevGeom = std::fmax(-90.0, std::fmin(90.0, std::atan2(U, rhoHoriz) * RAD2DEG));
 
-    double rKm = (rayonAstreKm > 0.0) ? rayonAstreKm : (corpsType == 1 ? RAYON_SOLEIL_KM : 1737.4);
-    if (distKmTop > 0.0) {
-        result->angularDiamArcsec = (2.0 * std::asin(std::fmin(1.0, rKm / distKmTop))) * RAD2DEG * 3600.0;
+    double rKm = (params->rayonAstreKm > 0.0) ? params->rayonAstreKm : (params->corpsType == 1 ? RAYON_SOLEIL_KM : 1737.4);
+    if (distKmTopCorrected > 0.0) {
+        result->angularDiamArcsec = (2.0 * std::asin(std::fmin(1.0, rKm / distKmTopCorrected))) * RAD2DEG * 360.0;
     }
 
-    double rhNorm = std::fmax(0.0, std::min(1.0, humiditePct / 100.0));
     if (result->elevGeom > -5.0) {
-        double refa, refb;
-        iauRefco(presHpa, tempC, rhNorm, 0.55, &refa, &refb);
-        double zObsRad = (90.0 - result->elevGeom) * DEG2RAD;
-        if (zObsRad > 0 && zObsRad < (M_PI / 2.0 + 0.15)) {
-            double tanZ = std::tan(zObsRad);
-            double deltaZRad = (refa * tanZ + refb * tanZ * tanZ * tanZ);
-            if (result->elevGeom < 5.0) {
-                deltaZRad += 0.00005 * std::pow(5.0 - result->elevGeom, 2.5) * DEG2RAD;
-            }
-            result->elevRefractee = std::fmax(-90.0, std::fmin(90.0, result->elevGeom + (deltaZRad * RAD2DEG)));
-        } else {
-            result->elevRefractee = result->elevGeom;
-        }
+        result->elevRefractee = calculerRefractionRigoureuse(result->elevGeom, params->tempC, params->presHpa, params->humiditePct, params->altM);
     } else {
         result->elevRefractee = result->elevGeom;
     }
@@ -305,209 +685,33 @@ void calculerDepuisECEF(
     if (result->elevRefractee > 0.0) {
         double elevRad = result->elevRefractee * DEG2RAD;
         double airMassStd = 1.0 / (std::sin(elevRad) + 0.50572 * std::pow(6.07995 + std::fmax(0.0, result->elevRefractee), -1.6364));
-        result->airMass = airMassStd * (presHpa / 1013.25);
-    } else {
-        result->airMass = -1.0; 
-    }
-
-    result->magnitudeApparente = magBruteAstre + (extinctionCoeff * std::fmax(0.0, result->airMass));
-
-    double demiDiamDeg = (result->angularDiamArcsec / 3600.0) / 2.0;
-    double altRefRiseSet = (corpsType == 1) ? (-0.5667 - demiDiamDeg) * DEG2RAD : (-0.5667) * DEG2RAD;
-    double decRad = result->decDeg * DEG2RAD;
-    double cosH0 = (std::sin(altRefRiseSet) - std::sin(phi) * std::sin(decRad)) / (std::cos(phi) * std::cos(decRad));
-
-    double lhaDeg = normaliserDegres(result->ghaDeg + lonDeg);
-    double utcHoursNow = std::fmod(timestampSec / 3600.0, 24.0);
-    if (utcHoursNow < 0.0) utcHoursNow += 24.0;
-    double transitUT = std::fmod(utcHoursNow - (lhaDeg <= 180.0 ? lhaDeg : lhaDeg - 360.0) / 15.0 + 24.0, 24.0);
-
-    if (cosH0 >= 1.0) {
-        result->dureeVisibiliteHeures = 0.0;
-        result->leverUT = -1.0;
-        result->coucherUT = -1.0;
-    } else if (cosH0 <= -1.0) {
-        result->dureeVisibiliteHeures = 24.0;
-        result->leverUT = 0.0;
-        result->coucherUT = 24.0;
-    } else {
-        double H0Hours = (std::acos(cosH0) * RAD2DEG) / 15.0;
-        result->dureeVisibiliteHeures = 2.0 * H0Hours;
-        result->leverUT = std::fmod(transitUT - H0Hours + 24.0, 24.0);
-        result->coucherUT = std::fmod(transitUT + H0Hours + 24.0, 24.0);
-    }
-
-    double cosH6 = (std::sin(-6.0 * DEG2RAD) - std::sin(phi) * std::sin(decRad)) / (std::cos(phi) * std::cos(decRad));
-    if (cosH6 > -1.0 && cosH6 < 1.0) {
-        double H6Hours = (std::acos(cosH6) * RAD2DEG) / 15.0;
-        result->crepusculeUT = std::fmod(transitUT + H6Hours + 24.0, 24.0);
-    } else {
-        result->crepusculeUT = -1.0;
-    }
-
-    if (corpsType == 1) {
-        result->irradiance = (result->elevRefractee > 0.0) ? (1361.0 / (result->distUA * result->distUA)) * std::pow(0.7, result->airMass) : 0.0;
-        if (result->elevRefractee <= 0.0) {
-            double elevAbs = std::fmax(0.5, std::abs(result->elevGeom));
-            result->shadowLength = 1.0 / std::tan(elevAbs * DEG2RAD);
-        } else {
-            result->shadowLength = -1.0;
-        }
-    } else {
-        result->irradiance = 0.0;
-        result->shadowLength = -1.0;
-    }
-
-    double jdNow = (timestampSec / 86400.0) + 2440587.5;
-    double daysSinceJ2000 = jdNow - 2451545.0;
-
-    if (corpsType == 1) {
-        result->illuminatedFraction = 1.0;
-        result->moonPhasePct = 100.0;
-        result->astreAgeDays = (normaliserDegres(sunLongDeg) / 360.0) * 365.25636;
-        result->surfaceBrightness = -26.74;
-    } else if (result->distUA > 0.0 && dSunAstroUA > 0.0 && dSunEarthUA > 0.0) {
-        double cosPhase = (result->distUA * result->distUA + dSunAstroUA * dSunAstroUA - dSunEarthUA * dSunEarthUA) 
-                        / (2.0 * result->distUA * dSunAstroUA);
-        cosPhase = std::fmax(-1.0, std::fmin(1.0, cosPhase));
-        double phaseAngleRad = std::acos(cosPhase);
-
-        result->illuminatedFraction = 0.5 * (1.0 + std::cos(phaseAngleRad));
-        result->moonPhasePct = result->illuminatedFraction * 100.0;
-        result->surfaceBrightness = result->magnitudeApparente + 2.5 * std::log10(1.0 / (result->angularDiamArcsec * result->angularDiamArcsec + 1e-6));
-
-        if (corpsType == 2) {
-            result->astreAgeDays = (phaseAngleRad / M_PI) * 14.76529;
-        } else {
-            double pDays = (periodDays > 0.0) ? periodDays : 365.256;
-            result->astreAgeDays = std::fmod(std::fmod(daysSinceJ2000, pDays) + pDays, pDays);
-        }
-    } else {
-        result->illuminatedFraction = 1.0;
-        result->moonPhasePct = 100.0;
-        result->astreAgeDays = 0.0;
-        result->surfaceBrightness = 0.0;
-    }
-
-    if (corpsType == 1) {
-        result->glowTypeCode = 1;
-        if (result->elevRefractee > 0.0) {
-            result->skyGlowMagArcsec2 = 3.5 + 1.5 * (1.0 - std::sin(result->elevRefractee * DEG2RAD));
-        } else if (result->elevRefractee > -18.0) {
-            result->skyGlowMagArcsec2 = 5.0 + (std::abs(result->elevRefractee) / 18.0) * 16.8;
-        } else {
-            result->skyGlowMagArcsec2 = 21.95;
-        }
-    } else if (corpsType == 2) {
-        if (result->elevRefractee > -2.0 && result->illuminatedFraction >= 0.45) {
-            result->glowTypeCode = 2;
-            double facteurPhase = std::pow(result->illuminatedFraction, 2.5);
-            double facteurHauteur = std::sin(std::fmax(0.05, result->elevRefractee + 2.0) * DEG2RAD);
-            result->skyGlowMagArcsec2 = 21.95 - (4.45 * facteurPhase * std::pow(facteurHauteur, 0.4));
-        } else {
-            result->glowTypeCode = 0;
-            result->skyGlowMagArcsec2 = 21.95;
-        }
-    } else {
-        result->glowTypeCode = 0;
-        result->skyGlowMagArcsec2 = 0.0;
-    }
-
-    double M_anom = normaliserDegres((daysSinceJ2000 / (periodDays > 0.0 ? periodDays : 365.256)) * 360.0) * DEG2RAD;
-    double epsAstre = obliquityDeg * DEG2RAD;
-    double yObl = std::tan(epsAstre / 2.0);
-    yObl *= yObl;
-    double eqTimeRad = yObl * std::sin(2.0 * M_anom) 
-                     - 2.0 * eccentricity * std::sin(M_anom)
-                     + 4.0 * eccentricity * yObl * std::sin(M_anom) * std::cos(2.0 * M_anom);
-    result->astreEqTempsMin = (eqTimeRad * RAD2DEG) * 4.0;
-    result->astreMeanTimeHours = std::fmod((lhaDeg / 15.0) + 12.0 + 24.0, 24.0);
-    result->astreTrueTimeHours = std::fmod(result->astreMeanTimeHours + (result->astreEqTempsMin / 60.0) + 24.0, 24.0);
-
-    double elevHorizonLocal = obtenirElevationHorizonTopographique(result->azim);
-    if (result->elevRefractee < elevHorizonLocal) {
-        result->visibiliteCode = 0;
-    } else if (result->magnitudeApparente <= 6.0) {
+        result->airMass = airMassStd * (params->presHpa / 1013.25);
         result->visibiliteCode = 1;
-    } else if (result->magnitudeApparente <= 10.0) {
-        result->visibiliteCode = 2;
     } else {
-        result->visibiliteCode = 3;
+        result->airMass = -1.0;
+        result->visibiliteCode = 0;
     }
+
+    result->magnitudeApparente = params->magBruteAstre + (params->extinctionCoeff * std::fmax(0.0, result->airMass));
 }
 
 EMSCRIPTEN_KEEPALIVE
-void evaluerOccultationsEtEclipses(AstroResult* resultsArray, int32_t count, int32_t idxSoleil, int32_t idxLune) {
-    if (!resultsArray || count <= 0) return;
-
-    AstroResult* soleil = (idxSoleil >= 0 && idxSoleil < count) ? &resultsArray[idxSoleil] : nullptr;
-    AstroResult* lune   = (idxLune >= 0 && idxLune < count)     ? &resultsArray[idxLune]   : nullptr;
-
-    if (soleil && lune) {
-        double sepSolLuneArcsec = separationAngulaireArcsec(soleil->raDeg, soleil->decDeg, lune->raDeg, lune->decDeg);
-        double rSolArcsec = soleil->angularDiamArcsec * 0.5;
-        double rLuneArcsec = lune->angularDiamArcsec * 0.5;
-
-        if (sepSolLuneArcsec < (rSolArcsec + rLuneArcsec)) {
-            double frac = calculerFractionRecouvrementDisques(sepSolLuneArcsec, rSolArcsec, rLuneArcsec);
-            soleil->occultationPct = frac * 100.0;
-            soleil->occultationCode = 1;
-            soleil->irradiance *= (1.0 - frac);
-        }
-
-        double raAntiSol = normaliserDegres(soleil->raDeg + 180.0);
-        double decAntiSol = -soleil->decDeg;
-        double sepLuneOmbreArcsec = separationAngulaireArcsec(lune->raDeg, lune->decDeg, raAntiSol, decAntiSol);
-
-        double distLuneKm = lune->distUA * UA_EN_KM;
-        double distSolKm  = soleil->distUA * UA_EN_KM;
-
-        if (distLuneKm > 0.0 && distSolKm > 0.0) {
-            double piLuneRad = std::asin(std::fmin(1.0, RAYON_TERRE_KM / distLuneKm));
-            double piSolRad  = std::asin(std::fmin(1.0, RAYON_TERRE_KM / distSolKm));
-            double sSolRad   = (rSolArcsec / 3600.0) * DEG2RAD;
-
-            double rOmbreArcsec    = 1.02 * (piLuneRad + piSolRad - sSolRad) * RAD2DEG * 3600.0;
-            double rPenombreArcsec = 1.02 * (piLuneRad + piSolRad + sSolRad) * RAD2DEG * 3600.0;
-
-            if (sepLuneOmbreArcsec < (rOmbreArcsec + rLuneArcsec)) {
-                double fracOmbre = calculerFractionRecouvrementDisques(sepLuneOmbreArcsec, rLuneArcsec, rOmbreArcsec);
-                lune->occultationPct = fracOmbre * 100.0;
-                lune->occultationCode = 2; // Ombre (Éclipse)
-            } else if (sepLuneOmbreArcsec < (rPenombreArcsec + rLuneArcsec)) {
-                double fracPenombre = calculerFractionRecouvrementDisques(sepLuneOmbreArcsec, rLuneArcsec, rPenombreArcsec);
-                lune->occultationPct = fracPenombre * 100.0;
-                lune->occultationCode = 3; // Pénombre
-            }
-        }
-    }
-
-    for (int32_t i = 0; i < count; ++i) {
-        if (i == idxSoleil || i == idxLune) continue;
-        AstroResult* astre = &resultsArray[i];
-        double rAstreArcsec = astre->angularDiamArcsec * 0.5;
-
-        if (lune) {
-            double sep = separationAngulaireArcsec(astre->raDeg, astre->decDeg, lune->raDeg, lune->decDeg);
-            double rLune = lune->angularDiamArcsec * 0.5;
-            if (sep < (rLune + rAstreArcsec)) {
-                astre->occultationPct = calculerFractionRecouvrementDisques(sep, rAstreArcsec, rLune) * 100.0;
-                astre->occultationCode = 4;
-                continue;
-            }
-        }
-
-        for (int32_t j = 0; j < count; ++j) {
-            if (i == j || j == idxSoleil || j == idxLune) continue;
-            AstroResult* autre = &resultsArray[j];
-            if (autre->distUA < astre->distUA) {
-                double sepMut = separationAngulaireArcsec(astre->raDeg, astre->decDeg, autre->raDeg, autre->decDeg);
-                double rAutre = autre->angularDiamArcsec * 0.5;
-                if (sepMut < (rAutre + rAstreArcsec)) {
-                    astre->occultationPct = calculerFractionRecouvrementDisques(sepMut, rAstreArcsec, rAutre) * 100.0;
-                    astre->occultationCode = 4;
-                }
-            }
-        }
-    }
+PersistentComputationContext* creerContextePersistant() {
+    auto* ctx = static_cast<PersistentComputationContext*>(std::malloc(sizeof(PersistentComputationContext)));
+    if (ctx) std::memset(ctx, 0, sizeof(PersistentComputationContext));
+    return ctx;
 }
+
+EMSCRIPTEN_KEEPALIVE
+void detruireContextePersistant(PersistentComputationContext* ctx) {
+    std::free(ctx);
+}
+
+EMSCRIPTEN_KEEPALIVE
+void executerCalculOptime(PersistentComputationContext* ctx, double sensorSigmaArcsec) {
+    if (!ctx) return;
+    calculerDepuisECEFStructure(&(ctx->input), &(ctx->output));
+    calculerBilanIncertitudeGUM(&(ctx->telemetry), sensorSigmaArcsec, &(ctx->budget));
+}
+
+} // extern "C"
