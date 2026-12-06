@@ -6,7 +6,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SYSTEMA SENTINELA v19.73 — KERNEL RIGOROUS REPOSITORY</title>
+    <title>SYSTEMA SENTINELA v19.74 — KERNEL RIGOROUS REPOSITORY</title>
     
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#f0f2f5">
@@ -314,7 +314,7 @@
 
 <div class="container">
     <header class="master-header">
-        <div class="brand">SYSTEMA SENTINELA v19.73 — KERNEL RIGOROUS REPOSITORY</div>
+        <div class="brand">SYSTEMA SENTINELA v19.74 — KERNEL RIGOROUS REPOSITORY</div>
         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
             <div>RÉSEAU : <span id="lbl-net-status" style="color:var(--neon-green); font-weight:bold;">EN LIGNE</span></div>
             <div>JPL : <span id="lbl-jpl-status" style="color:var(--amber); font-weight:bold;">CHARGEMENT...</span></div>
@@ -412,7 +412,7 @@
             </div>
         </div>
 
-        <!-- 2. GÉODÉSIE & ECEF (AVEC BALISE WAYPOINT INTÉGRÉE) -->
+        <!-- 2. GÉODÉSIE & ECEF -->
         <div class="panel">
             <h3 class="panel-title">2. GÉODÉSIE (254 RUE D'ENDOUME), EGM2008 &amp; BALISE</h3>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;">
@@ -497,7 +497,7 @@
             </div>
         </div>
 
-        <!-- 4. PLANÉTARIUM IRL (HORIZON & MIROIR R/2) -->
+        <!-- 4. PLANÉTARIUM IRL -->
         <div class="panel">
             <h3 class="panel-title">
                 <span>4. PLANÉTARIUM IRL (MÉRIDIEN ZÉNITH R/2 &amp; HORIZON 0°)</span>
@@ -517,7 +517,7 @@
             </div>
         </div>
 
-        <!-- 5. VUE 3D INTERACTIVE & MÉTÉO OPTIQUE (AVEC SAISIE INTÉGRÉE DANS LA CARTE) -->
+        <!-- 5. CARTE 3D INTERACTIVE & MÉTÉO OPTIQUE -->
         <div class="panel">
             <h3 class="panel-title">
                 <span>5. CARTE 3D INTERACTIVE &amp; MÉTÉO OPTIQUE (TRIA SAT+SOL)</span>
@@ -537,7 +537,6 @@
             <canvas id="globeCanvas" width="280" height="140" title="Cliquez sur le globe pour redéfinir la station géodésique interactivement" aria-label="Globe terrestre 3D interactif"></canvas>
             <canvas id="heliocentricCanvas" width="280" height="140" style="display:none;" aria-label="Système solaire héliocentrique 3D"></canvas>
             
-            <!-- Saisie intégrée dans le bloc carte pour économiser l'espace -->
             <div style="background: var(--bg-card); border: 1px solid var(--border-dim); border-radius: 4px; padding: 4px; margin-top: 4px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; font-size: 9.5px;">
                     <span style="color: var(--sky);">SOURCE : <strong id="val-meteo-source" style="color: var(--amber);">ISA 1976 / DÉFAUT</strong></span>
@@ -563,7 +562,6 @@
                     </div>
                 </div>
 
-                <!-- Barographe avec prévision météo à côté -->
                 <div style="background: var(--bg-base); border: 1px solid var(--border-dim); border-radius: 4px; padding: 3px 6px; margin-bottom: 4px; display: grid; grid-template-columns: 2fr 1fr; gap: 4px; align-items: center;">
                     <div>
                         <div style="display:flex; justify-content:space-between; font-size:8px; color:var(--text-muted); margin-bottom:1px;">
@@ -578,7 +576,6 @@
                     </div>
                 </div>
 
-                <!-- Champs de saisie météo théorique / Planck -->
                 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; font-size: 10px;">
                     <div>
                         <label for="input-temp" style="color: var(--sky);">TEMP. (°C)</label>
@@ -679,7 +676,6 @@
     let cameraStream = null;
     let cameraActive = false;
 
-    // Coordonnées initiales exactes : 254 rue d'Endoume, Marseille (Balcon)
     let stationActive = {
         lat: parseFloat(localStorage.getItem('sentinela_last_lat') || '43.284356'),
         lon: parseFloat(localStorage.getItem('sentinela_last_lon') || '5.358507'),
@@ -1009,7 +1005,7 @@
 
     function exporterAuditObservation() {
         const ts = new Date(obtenirTimestampUTCExact()).toISOString();
-        let csv = "SYSTEMA SENTINELA v19.73 — RAPPORT D'AUDIT METROLOGIQUE GUM\r\n";
+        let csv = "SYSTEMA SENTINELA v19.74 — RAPPORT D'AUDIT METROLOGIQUE GUM\r\n";
         csv += `EPOCH_UTC,${ts}\r\n`;
         csv += `STATION,${stationActive.nom.replace(/,/g, ';')}\r\n`;
         csv += `LAT_DEG,${stationActive.lat.toFixed(6)},LON_DEG,${stationActive.lon.toFixed(6)},ALT_ELLIPS_M,${stationActive.altMeters.toFixed(2)}\r\n`;
@@ -1527,7 +1523,7 @@
         const alpha = alphaDeg ? alphaDeg * deg2rad : 0.0;
         const beta  = betaDeg  ? betaDeg  * deg2rad : 0.0;
         const gamma = gammaDeg ? gammaDeg * deg2rad : 0.0;
-        const screenOrient = ((window.screen && window.screen.orientation ? window.screen.orientation.angle : window.orientation) || 0) * deg2rad;
+        const screenOrient = ((window.screen && window.screen.orientation && window.screen.orientation.angle) || window.orientation || 0) * deg2rad;
 
         const euler = new THREE.Euler(beta, alpha, -gamma, 'YXZ');
         const qDevice = new THREE.Quaternion().setFromEuler(euler);
@@ -2031,7 +2027,6 @@
         const altitudeFactor = Math.exp(-Math.max(0, stationAltM) / 8500.0);
         const airDensity = pressureRatio * altitudeFactor;
 
-        // Seuils officiels et altitudinaux normés pour les crépuscules
         let seuilAstro = -18.0 - (Math.sqrt(Math.max(0, stationAltM)) * 0.05);
         let seuilNautique = -12.0;
         let seuilCivil = -6.0;
@@ -2081,171 +2076,51 @@
         };
     }
 
-   function dessinerPlanetariumScientifique(astresData, cap = 0) {
-    const canvas = document.getElementById('scientificPlanetariumCanvas');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const dpr = window.devicePixelRatio || 1;
-    const size = 260;
+    function dessinerPlanetariumScientifique(astresData, cap = 0) {
+        const canvas = document.getElementById('scientificPlanetariumCanvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const dpr = window.devicePixelRatio || 1;
+        const size = 260;
 
-    if (canvas.width !== Math.round(size * dpr)) {
-        canvas.width = Math.round(size * dpr);
-        canvas.height = Math.round(size * dpr);
-        canvas.style.width = `${size}px`;
-        canvas.style.height = `${size}px`;
-    }
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    const cx = size / 2, cy = size / 2;
-    const maxR = 122;
-    const rHorizon = 104;
-    const rZenith = rHorizon * 0.5;
-
-    const sunData = astresData && (astresData.sun || astresData.SUN || astresData.soleil);
-    const altSoleil = (sunData && Number.isFinite(sunData.elevationApparente)) ? sunData.elevationApparente : -20;
-    const sky = calculerPaletteCielIRL(altSoleil, meteoActive, stationActive.altMeters);
-
-    ctx.clearRect(0, 0, size, size);
-    ctx.translate(cx, cy);
-
-    const capEff = modeOrientationAuto ? (cap || 0) : 0;
-    const capRad = capEff * Math.PI / 180.0;
-    ctx.rotate(-capRad);
-
-    // Fond et ciel
-    ctx.beginPath();
-    ctx.arc(0, 0, maxR, 0, Math.PI * 2);
-    ctx.fillStyle = visionNocturneActive ? '#1a0303' : '#050811';
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(0, 0, rHorizon, 0, Math.PI * 2);
-    const skyGrad = ctx.createRadialGradient(0, -rHorizon * 0.35, rHorizon * 0.05, 0, 0, rHorizon);
-    skyGrad.addColorStop(0, sky.top);
-    skyGrad.addColorStop(0.58, sky.mid);
-    skyGrad.addColorStop(1, sky.hor);
-    ctx.fillStyle = skyGrad;
-    ctx.fill();
-
-    if (sky.starAlpha > 0.02) {
-        etoilesPlanisphere.forEach(s => {
-            const sx = Math.cos(s.angle) * s.dist * rHorizon;
-            const sy = Math.sin(s.angle) * s.dist * rHorizon;
-            if (Number.isFinite(sx) && Number.isFinite(sy)) {
-                ctx.beginPath();
-                ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
-                ctx.fillStyle = `rgba(248, 250, 252, ${s.alpha * sky.starAlpha})`;
-                ctx.fill();
-            }
-        });
-    }
-
-    // Anneau R/2 et méridiens
-    ctx.beginPath();
-    ctx.arc(0, 0, rZenith, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 4]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.restore();
-}
-
-        // Repères Est/Ouest à 0° (mi-chemin entre bord et centre -> rZenith ou rHorizon / 2)
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.6)';
-        ctx.font = '600 7px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('EST (0°)', rZenith, 3);
-        ctx.fillText('OUEST (0°)', -rZenith, 3);
-
-        // Méridien central (Zénith / Nadir)
-        ctx.beginPath();
-        ctx.moveTo(0, rHorizon); ctx.lineTo(0, -rHorizon);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-        ctx.lineWidth = 1.1;
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-        ctx.font = '600 8px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('ZÉNITH (HAUT)', 0, -rZenith - 5);
-        ctx.fillText('NADIR (OPPOSÉ)', 0, rHorizon - 5);
-
-        // 4. Projection topocentrique des astres
-        if (astresData) {
-            for (const [key, data] of Object.entries(astresData)) {
-                if (!data || !Number.isFinite(data.elevationApparente) || !Number.isFinite(data.azimuth)) continue;
-                const alt = data.elevationApparente;
-                const az = data.azimuth;
-
-                if (alt < 0 && !rayonsXCielActif) continue;
-
-                let rProj = 0;
-                if (alt >= 0) {
-                    rProj = Math.min(rHorizon, Math.max(0, rZenith * (1.0 - (alt / 90.0) * Math.cos((az - 180) * Math.PI / 180))));
-                } else {
-                    const fracSous = Math.min(1.0, Math.abs(alt) / 90.0);
-                    rProj = rHorizon + fracSous * (maxR - rHorizon - 4);
-                }
-
-                const azRad = az * Math.PI / 180.0;
-                const x = rProj * Math.sin(azRad);
-                const y = -rProj * Math.cos(azRad);
-
-                if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-
-                const nomUpper = key.toUpperCase();
-                let rayonAstre = 3.2;
-                if (Number.isFinite(data.angularDiamArcsec)) {
-                    rayonAstre = Math.max(2.4, Math.min(8.0, (data.angularDiamArcsec / 1920.0) * 8.0 + 2.0));
-                }
-
-                ctx.save();
-                if (alt < 0) ctx.globalAlpha = 0.55;
-
-                if (nomUpper === 'SUN' || nomUpper === 'SOLEIL') {
-                    ctx.fillStyle = '#fde047';
-                } else if (nomUpper === 'MOON' || nomUpper === 'LUNE') {
-                    ctx.fillStyle = '#e2e8f0';
-                } else {
-                    ctx.fillStyle = alt < 0 ? '#f85149' : '#3fb950';
-                }
-
-                ctx.beginPath();
-                ctx.arc(x, y, rayonAstre, 0, 2 * Math.PI);
-                ctx.fill();
-
-                ctx.translate(x, y);
-                ctx.rotate(capRad);
-                ctx.fillStyle = alt < 0 ? '#fca5a5' : '#ffffff';
-                ctx.font = 'bold 7.5px monospace';
-                ctx.textAlign = 'left';
-                ctx.fillText(nomUpper, rayonAstre + 3, 2);
-                ctx.restore();
-            }
+        if (canvas.width !== Math.round(size * dpr)) {
+            canvas.width = Math.round(size * dpr);
+            canvas.height = Math.round(size * dpr);
+            canvas.style.width = `${size}px`;
+            canvas.style.height = `${size}px`;
         }
 
-        ctx.restore();
-
-        // 5. Cadre circulaire extérieur
         ctx.save();
         ctx.scale(dpr, dpr);
+        const cx = size / 2, cy = size / 2;
+        const maxR = 122;
+        const rHorizon = 104;
+        const rZenith = rHorizon * 0.5;
+
+        const sunData = astresData && (astresData.sun || astresData.SUN || astresData.soleil);
+        const altSoleil = (sunData && Number.isFinite(sunData.elevationApparente)) ? sunData.elevationApparente : -20;
+        const sky = calculerPaletteCielIRL(altSoleil, meteoActive, stationActive.altMeters);
+
+        ctx.clearRect(0, 0, size, size);
         ctx.translate(cx, cy);
-        ctx.beginPath();
-        ctx.arc(0, 0, rHorizon, 0, Math.PI * 2);
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+
+        const capEff = modeOrientationAuto ? (cap || 0) : 0;
+        const capRad = capEff * Math.PI / 180.0;
+        ctx.rotate(-capRad);
 
         ctx.beginPath();
         ctx.arc(0, 0, maxR, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(248, 81, 73, 0.6)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.restore();
-    }                             
+        ctx.fillStyle = visionNocturneActive ? '#1a0303' : '#050811';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, rHorizon, 0, Math.PI * 2);
+        const skyGrad = ctx.createRadialGradient(0, -rHorizon * 0.35, rHorizon * 0.05, 0, 0, rHorizon);
+        skyGrad.addColorStop(0, sky.top);
+        skyGrad.addColorStop(0.58, sky.mid);
+        skyGrad.addColorStop(1, sky.hor);
+        ctx.fillStyle = skyGrad;
+        ctx.fill();
 
         if (sky.starAlpha > 0.02) {
             etoilesPlanisphere.forEach(s => {
@@ -2260,7 +2135,6 @@
             });
         }
 
-        // Anneau R/2 (Miroir du Zénith)
         ctx.beginPath();
         ctx.arc(0, 0, rZenith, 0, Math.PI * 2);
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
@@ -2269,7 +2143,6 @@
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Méridien central
         ctx.beginPath();
         ctx.moveTo(0, rHorizon); ctx.lineTo(0, -rHorizon);
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
@@ -2621,17 +2494,16 @@
     }
 
     let modeOptiqueJumelles = false;
-function basculerModeOptiqueTerrain() {
-    modeOptiqueJumelles = !modeOptiqueJumelles;
-    const btn = document.getElementById('btn-optique-mode');
-    if (btn) {
-        btn.innerText = modeOptiqueJumelles ? "OPTIQUE : JUMELLES M7 10x" : "OPTIQUE : CAMÉRA NUE";
-        btn.style.borderColor = modeOptiqueJumelles ? "var(--neon-green)" : "var(--sky)";
-        btn.style.color = modeOptiqueJumelles ? "var(--neon-green)" : "var(--text-main)";
+    function basculerModeOptiqueTerrain() {
+        modeOptiqueJumelles = !modeOptiqueJumelles;
+        const btn = document.getElementById('btn-optique-mode');
+        if (btn) {
+            btn.innerText = modeOptiqueJumelles ? "OPTIQUE : JUMELLES M7 10x" : "OPTIQUE : CAMÉRA NUE";
+            btn.style.borderColor = modeOptiqueJumelles ? "var(--neon-green)" : "var(--sky)";
+            btn.style.color = modeOptiqueJumelles ? "var(--neon-green)" : "var(--text-main)";
+        }
+        ecrireLog(`[OPTIQUE] Mode basculé sur : ${modeOptiqueJumelles ? 'Jumelles Nikon Monarch M7 10x42' : 'Caméra nue Galaxy A17'}`);
     }
-    ecrireLog(`[OPTIQUE] Mode basculé sur : ${modeOptiqueJumelles ? 'Jumelles Nikon Monarch M7 10x42' : 'Caméra nue Galaxy A17'}`);
-    // Transmettre le mode au Worker si nécessaire pour le calcul GUM
-}
 
     window.addEventListener('load', async () => {
         try {
@@ -2649,7 +2521,7 @@ function basculerModeOptiqueTerrain() {
             if (navigator.onLine) {
                 synchroniserMeteoLiveAROME().catch(err => {});
             }
-            ecrireLog("[DIAGNOSTIC v19.73] Repository unifié : Balcon Endoume, Saisies Planck, Planétarium hémisphère inférieur rigoureux, Barographe conditionnel.");
+            ecrireLog("[DIAGNOSTIC v19.74] Repository unifié : Balcon Endoume, Saisies Planck, Planétarium hémisphère inférieur rigoureux, Barographe conditionnel, Corrections syntaxiques appliquées.");
         } catch (e) {
             ecrireLog(`[FATAL] ${e.message}`);
         }
