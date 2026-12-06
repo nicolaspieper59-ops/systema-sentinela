@@ -190,4 +190,4 @@ jobs:
     steps:
       - name: 🚀 Déploiement vers GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4[cite: 10]
+        uses: actions/deploy-pages@v4
