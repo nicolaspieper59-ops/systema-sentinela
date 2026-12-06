@@ -326,6 +326,7 @@
             <button class="btn-action" onclick="basculerModeJour()">MODE JOUR / NUIT</button>
             <button class="btn-action" style="border-color: var(--rose); color: var(--rose);" onclick="basculerVisionNocturneRouge()">VISION ROUGE</button>
             <button class="btn-action" style="border-color: var(--neon-green); color: var(--neon-green);" onclick="exporterAuditObservation()">EXPORT AUDIT CSV</button>
+            <button id="btn-optique-mode" class="btn-action" onclick="basculerModeOptiqueTerrain()">OPTIQUE : CAMÉRA NUE</button>
         </div>
     </header>
 
@@ -2081,86 +2082,76 @@
     }
 
    function dessinerPlanetariumScientifique(astresData, cap = 0) {
-        const canvas = document.getElementById('scientificPlanetariumCanvas');
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        const dpr = window.devicePixelRatio || 1;
-        const size = 260;
+    const canvas = document.getElementById('scientificPlanetariumCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const size = 260;
 
-        if (canvas.width !== Math.round(size * dpr)) {
-            canvas.width = Math.round(size * dpr);
-            canvas.height = Math.round(size * dpr);
-            canvas.style.width = `${size}px`;
-            canvas.style.height = `${size}px`;
-        }
+    if (canvas.width !== Math.round(size * dpr)) {
+        canvas.width = Math.round(size * dpr);
+        canvas.height = Math.round(size * dpr);
+        canvas.style.width = `${size}px`;
+        canvas.style.height = `${size}px`;
+    }
 
-        ctx.save();
-        ctx.scale(dpr, dpr);
-        const cx = size / 2, cy = size / 2;
-        const maxR = 122;
-        const rHorizon = 104;
-        const rZenith = rHorizon * 0.5; // Anneau R/2
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    const cx = size / 2, cy = size / 2;
+    const maxR = 122;
+    const rHorizon = 104;
+    const rZenith = rHorizon * 0.5;
 
-        const sunData = astresData && (astresData.sun || astresData.SUN || astresData.soleil);
-        const altSoleil = (sunData && Number.isFinite(sunData.elevationApparente)) ? sunData.elevationApparente : -20;
-        const sky = calculerPaletteCielIRL(altSoleil, meteoActive, stationActive.altMeters);
+    const sunData = astresData && (astresData.sun || astresData.SUN || astresData.soleil);
+    const altSoleil = (sunData && Number.isFinite(sunData.elevationApparente)) ? sunData.elevationApparente : -20;
+    const sky = calculerPaletteCielIRL(altSoleil, meteoActive, stationActive.altMeters);
 
-        const elBadgeSky = document.getElementById('badge-sky-state');
-        if (elBadgeSky) elBadgeSky.textContent = `${sky.labelEtat} (${altSoleil >= 0 ? '+' : ''}${altSoleil.toFixed(1)}°)`;
+    ctx.clearRect(0, 0, size, size);
+    ctx.translate(cx, cy);
 
-        ctx.clearRect(0, 0, size, size);
-        ctx.translate(cx, cy);
+    const capEff = modeOrientationAuto ? (cap || 0) : 0;
+    const capRad = capEff * Math.PI / 180.0;
+    ctx.rotate(-capRad);
 
-        const capEff = modeOrientationAuto ? (cap || 0) : 0;
-        const capRad = capEff * Math.PI / 180.0;
-        ctx.rotate(-capRad);
+    // Fond et ciel
+    ctx.beginPath();
+    ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+    ctx.fillStyle = visionNocturneActive ? '#1a0303' : '#050811';
+    ctx.fill();
 
-        // 1. Fond et secteur hémisphère inférieur / nadir à l'opposé
-        ctx.beginPath();
-        ctx.arc(0, 0, maxR, 0, Math.PI * 2);
-        ctx.fillStyle = visionNocturneActive ? '#1a0303' : '#050811';
-        ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 0, rHorizon, 0, Math.PI * 2);
+    const skyGrad = ctx.createRadialGradient(0, -rHorizon * 0.35, rHorizon * 0.05, 0, 0, rHorizon);
+    skyGrad.addColorStop(0, sky.top);
+    skyGrad.addColorStop(0.58, sky.mid);
+    skyGrad.addColorStop(1, sky.hor);
+    ctx.fillStyle = skyGrad;
+    ctx.fill();
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(0, 0, maxR, 0, Math.PI * 2);
-        ctx.arc(0, 0, rHorizon, 0, Math.PI * 2, true);
-        ctx.clip();
-        ctx.fillStyle = 'rgba(248, 81, 73, 0.12)';
-        ctx.fillRect(-maxR, -maxR, maxR * 2, maxR * 2);
-        ctx.restore();
+    if (sky.starAlpha > 0.02) {
+        etoilesPlanisphere.forEach(s => {
+            const sx = Math.cos(s.angle) * s.dist * rHorizon;
+            const sy = Math.sin(s.angle) * s.dist * rHorizon;
+            if (Number.isFinite(sx) && Number.isFinite(sy)) {
+                ctx.beginPath();
+                ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(248, 250, 252, ${s.alpha * sky.starAlpha})`;
+                ctx.fill();
+            }
+        });
+    }
 
-        // 2. Ciel visible et dégradé radiométrique
-        ctx.beginPath();
-        ctx.arc(0, 0, rHorizon, 0, Math.PI * 2);
-        const skyGrad = ctx.createRadialGradient(0, -rHorizon * 0.35, rHorizon * 0.05, 0, 0, rHorizon);
-        skyGrad.addColorStop(0, sky.top);
-        skyGrad.addColorStop(0.58, sky.mid);
-        skyGrad.addColorStop(1, sky.hor);
-        ctx.fillStyle = skyGrad;
-        ctx.fill();
+    // Anneau R/2 et méridiens
+    ctx.beginPath();
+    ctx.arc(0, 0, rZenith, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-        if (sky.starAlpha > 0.02) {
-            etoilesPlanisphere.forEach(s => {
-                const sx = Math.cos(s.angle) * s.dist * rHorizon;
-                const sy = Math.sin(s.angle) * s.dist * rHorizon;
-                if (Number.isFinite(sx) && Number.isFinite(sy)) {
-                    ctx.beginPath();
-                    ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
-                    ctx.fillStyle = `rgba(248, 250, 252, ${s.alpha * sky.starAlpha})`;
-                    ctx.fill();
-                }
-            });
-        }
-
-        // 3. Anneau R/2 (Zénith en haut, Nadir à l'opposé) & Côtés Est/Ouest à 0° (mi-chemin)
-        ctx.beginPath();
-        ctx.arc(0, 0, rZenith, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
+    ctx.restore();
+}
 
         // Repères Est/Ouest à 0° (mi-chemin entre bord et centre -> rZenith ou rHorizon / 2)
         ctx.fillStyle = 'rgba(56, 189, 248, 0.6)';
@@ -2628,6 +2619,19 @@
         dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
         dessinerBarographeSparkline();
     }
+
+    let modeOptiqueJumelles = false;
+function basculerModeOptiqueTerrain() {
+    modeOptiqueJumelles = !modeOptiqueJumelles;
+    const btn = document.getElementById('btn-optique-mode');
+    if (btn) {
+        btn.innerText = modeOptiqueJumelles ? "OPTIQUE : JUMELLES M7 10x" : "OPTIQUE : CAMÉRA NUE";
+        btn.style.borderColor = modeOptiqueJumelles ? "var(--neon-green)" : "var(--sky)";
+        btn.style.color = modeOptiqueJumelles ? "var(--neon-green)" : "var(--text-main)";
+    }
+    ecrireLog(`[OPTIQUE] Mode basculé sur : ${modeOptiqueJumelles ? 'Jumelles Nikon Monarch M7 10x42' : 'Caméra nue Galaxy A17'}`);
+    // Transmettre le mode au Worker si nécessaire pour le calcul GUM
+}
 
     window.addEventListener('load', async () => {
         try {
