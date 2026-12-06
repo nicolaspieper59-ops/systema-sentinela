@@ -93,7 +93,7 @@ jobs:
           em++ "$SRC_FILE" build_sofa/*.o -O3 -std=c++17 \
             -I lib/sofa/src -I src/ \
             -s WASM=1 -s FORCE_FILESYSTEM=1 -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerBilanIncertitudeGUM','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_chargerCoefficientsEGM','_normaliserDegres','_eraEra00','_malloc','_free']" \
+            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerBilanIncertitudeGUM','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_chargerCoefficientsEGM','_eraEra00','_malloc','_free']" \
             -s EXPORTED_RUNTIME_METHODS="['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']" \
             -o wasm_astronomie.js
 
