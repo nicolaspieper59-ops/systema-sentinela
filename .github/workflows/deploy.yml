@@ -121,7 +121,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: 'pip'
 
       - name: 📦 Installer les dépendances Python
         run: pip install spiceypy numpy skyfield scipy requests
