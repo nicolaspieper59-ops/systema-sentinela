@@ -173,6 +173,7 @@ jobs:
           title: "🤖 Mise à jour automatique : Wasm & Flux Live DE440s"
           body: "Mise à jour synchronisée des binaires WebAssembly et du fichier `flux_live.json` validée par l'audit métrologique."
           branch: update-systema-release
+          branch-suffix: timestamp
           delete-branch: true
           base: main
           add-paths: |
