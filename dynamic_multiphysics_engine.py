@@ -3,10 +3,7 @@
 import argparse
 import sys
 import json
-import time
 import os
-import traceback
-import datetime
 import urllib.request
 import numpy as np
 
@@ -41,7 +38,6 @@ RAYONS_EQUATORIAUX_KM = {
 }
 
 DEGRE_TCHEBYCHEV = 16
-UA_KM = 149597870.7
 
 def extraire_donnees_iers_finals(fichier_path="finals2000A.all"):
     url_iers = "https://datacenter.iers.org/data/latest/finals2000A.all"
@@ -81,11 +77,9 @@ def generer_ephemerides(lat, lon, alt, nb_jours, bsp_path, fichier_sortie):
     ts = load.timescale()
     eph = load(bsp_path)
     
-    # CORRECTIF FONDAMENTAL : Utilisation exclusive du centre géocentrique 399 pour éliminer le biais de parallaxe
     earth = obtenir_astre(eph, [399, "earth"])
-    sun_target = obtenir_astre(eph, ["sun", 10])
-    observer_topo = earth + wgs84.latlon(lat, lon, elevation_m=alt)
 
+    import datetime
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     midnight_utc = datetime.datetime(now_utc.year, now_utc.month, now_utc.day, tzinfo=datetime.timezone.utc)
     t_skyfield_start = ts.from_datetime(midnight_utc)
