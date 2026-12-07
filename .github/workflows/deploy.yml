@@ -181,10 +181,17 @@ jobs:
       - name: 🌍 Exécution de l'extracteur multiphysique
         run: python dynamic_multiphysics_engine.py "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
 
+      - name: 📦 Sauvegarde des données dynamiques (Flux & IERS)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dynamic-data
+          path: |
+            flux_live.json
+            finals2000A.all
+
       - name: 📌 Forcer l'ajout sécurisé des fichiers modifiés
         run: |
           git status
-          # Add files only if they exist on disk to prevent fatal errors
           [ -f finals2000A.all ] && git add finals2000A.all
           [ -f flux_live.json ] && git add flux_live.json
           [ -f wasm_astronomie.wasm ] && git add wasm_astronomie.wasm
@@ -221,6 +228,11 @@ jobs:
         with:
           name: compiled-wasm
 
+      - name: 📥 Récupérer les données dynamiques
+        uses: actions/download-artifact@v4
+        with:
+          name: dynamic-data
+
       - name: 📂 Assemblage du site Web
         run: |
           mkdir -p public_site
@@ -229,7 +241,7 @@ jobs:
           cp -f wasm_astronomie.js wasm_astronomie.wasm flux_live.json finals2000A.all public_site/ 2>/dev/null || true
 
       - name: 📦 Préparation de l'artefact GitHub Pages
-        uses: actions/upload-pages-artifact@v4
+        uses: upload-pages-artifact@v4
         with:
           path: 'public_site'
 
