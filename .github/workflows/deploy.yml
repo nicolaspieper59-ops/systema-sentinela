@@ -181,6 +181,7 @@ jobs:
             wasm_astronomie.js
             flux_live.json
             finals2000A.all
+        continue-on-error: true
 
   deploy-pages:
     needs: [build-wasm, extract-data]
