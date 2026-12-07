@@ -36,26 +36,29 @@ jobs:
       - name: 📥 Cloner le dépôt
         uses: actions/checkout@v4
 
-      - name: 📥 Téléchargement forcé des données IERS & JPL à jour
+      - name: 📥 Téléchargement robuste et forcé des données IERS & JPL
         run: |
           python3 -c "
           import urllib.request, os
           
-          # Force a clean download of the latest IERS file
-          if os.path.exists('finals2000A.all'):
+          if os.path.exists('finals2000A.all') and os.path.getsize('finals2000A.all') < 1000:
+              print('Fichier finals2000A.all invalide ou vide détecté. Suppression...')
               os.remove('finals2000A.all')
-              
-          url_iers = 'https://datacenter.iers.org/data/latest/finals2000A.all'
-          try:
-              urllib.request.urlretrieve(url_iers, 'finals2000A.all')
-              print('Successfully downloaded latest finals2000A.all from IERS.')
-          except Exception as e:
-              print(f'Warning: IERS download failed ({e}), keeping fallback if available.')
+
+          if not os.path.exists('finals2000A.all'):
+              url_iers = 'https://datacenter.iers.org/data/latest/finals2000A.all'
+              try:
+                  print('Téléchargement de finals2000A.all depuis l''IERS...')
+                  urllib.request.urlretrieve(url_iers, 'finals2000A.all')
+                  print('Succès. Taille :', os.path.getsize('finals2000A.all'), 'octets')
+              except Exception as e:
+                  print(f'Erreur IERS : {e}')
 
           url_bsp = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp'
           if not os.path.exists('de440s.bsp') or os.path.getsize('de440s.bsp') < 10000000:
               urllib.request.urlretrieve(url_bsp, 'de440s.bsp')
           "
+
       - name: ⚙️ Configurer Emscripten SDK
         uses: mymindstorm/setup-emsdk@v14
         with:
@@ -152,19 +155,27 @@ jobs:
           path: de440s.bsp
           key: de440s-bsp-kernel-v1
 
-      - name: 📥 Téléchargement des données de référence
+      - name: 📥 Téléchargement robuste et forcé des données de référence
         run: |
           python3 -c "
           import urllib.request, os
+          
+          if os.path.exists('finals2000A.all') and os.path.getsize('finals2000A.all') < 1000:
+              print('Fichier finals2000A.all invalide ou vide détecté. Suppression...')
+              os.remove('finals2000A.all')
+
+          if not os.path.exists('finals2000A.all'):
+              url_iers = 'https://datacenter.iers.org/data/latest/finals2000A.all'
+              try:
+                  print('Téléchargement de finals2000A.all depuis l''IERS...')
+                  urllib.request.urlretrieve(url_iers, 'finals2000A.all')
+                  print('Succès. Taille :', os.path.getsize('finals2000A.all'), 'octets')
+              except Exception as e:
+                  print(f'Erreur IERS : {e}')
+
           url_bsp = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp'
           if not os.path.exists('de440s.bsp') or os.path.getsize('de440s.bsp') < 10000000:
               urllib.request.urlretrieve(url_bsp, 'de440s.bsp')
-          
-          if not os.path.exists('finals2000A.all'):
-              try:
-                  urllib.request.urlretrieve('https://datacenter.iers.org/data/latest/finals2000A.all', 'finals2000A.all')
-              except Exception:
-                  print('Téléchargement IERS distant ignoré, utilisation du fichier local versionné.')
           "
 
       - name: 🌍 Exécution de l'extracteur multiphysique
