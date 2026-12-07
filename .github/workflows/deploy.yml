@@ -181,10 +181,14 @@ jobs:
       - name: 🌍 Exécution de l'extracteur multiphysique
         run: python dynamic_multiphysics_engine.py "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
 
-      - name: 📌 Forcer l'ajout de finals2000A.all dans Git
+      - name: 📌 Forcer l'ajout sécurisé des fichiers modifiés
         run: |
           git status
-          git add finals2000A.all flux_live.json wasm_astronomie.wasm wasm_astronomie.js
+          # Add files only if they exist on disk to prevent fatal errors
+          [ -f finals2000A.all ] && git add finals2000A.all
+          [ -f flux_live.json ] && git add flux_live.json
+          [ -f wasm_astronomie.wasm ] && git add wasm_astronomie.wasm
+          [ -f wasm_astronomie.js ] && git add wasm_astronomie.js
           git status
 
       - name: 🔀 Créer une Pull Request automatique (Wasm + Flux Live)
