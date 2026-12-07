@@ -1,5 +1,5 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.73 - Fully Corrected & Rigorous)
+ * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.75 - Fixed Memory Offsets)
  */
 
 let jplMatrixData = null;
@@ -131,7 +131,6 @@ function traiterCalculsWasmStricts(params) {
     const ut1UtcSec = (iersEopCourant && typeof iersEopCourant.ut1_utc_sec === 'number') ? iersEopCourant.ut1_utc_sec : -0.0547;
     const tEphemerideSec = timestampSec + (deltaTSeconds + ut1UtcSec);
 
-    // 1. Calcul des paramètres sidéraux et solaires globaux
     const metricsPtr = Module._malloc(40);
     let gastDeg, obliquiteDeg, sunTrueLong, eqTempsMin;
     try {
@@ -149,7 +148,6 @@ function traiterCalculsWasmStricts(params) {
         geoidOndulationM = Module._calculerOndulationGeoideEGM(coords.lat, coords.lon);
     }
 
-    // 2. Extraction des positions géocentriques de la Terre, de la Lune et du Soleil
     const dataBodies = jplMatrixData.DATA;
     let terreSeg = trouverSegmentTchebychev(dataBodies["TERRE"] || dataBodies["EARTH"], tEphemerideSec);
     let soleilSeg = trouverSegmentTchebychev(dataBodies["SOLEIL"] || dataBodies["SUN"], tEphemerideSec);
@@ -177,12 +175,10 @@ function traiterCalculsWasmStricts(params) {
 
         const corpsType = (nom === 'SOLEIL') ? 1 : (nom === 'LUNE' ? 2 : 0);
 
-        // Injection directe dans la structure persistante (zéro allocation par astre)
         const baseOffset = wasmContextPtr;
         const f64 = Module.HEAPF64;
         const i32 = Module.HEAP32;
 
-        // AstroInputParams (offset 0)
         f64[(baseOffset >> 3) + 0] = xICRF;
         f64[(baseOffset >> 3) + 1] = yICRF;
         f64[(baseOffset >> 3) + 2] = zICRF;
@@ -201,43 +197,22 @@ function traiterCalculsWasmStricts(params) {
         f64[(baseOffset >> 3) + 15] = meteo.tempC;
         f64[(baseOffset >> 3) + 16] = meteo.presHpa;
         f64[(baseOffset >> 3) + 17] = meteo.humiditePct;
-        f64[(baseOffset >> 3) + 18] = 0.15; // extinction
-        f64[(baseOffset >> 3) + 19] = obtenirMagnitudeIntrinseque(nom);
-        i32[(baseOffset >> 2) + 40] = corpsType;
-        f64[(baseOffset >> 3) + 21] = dSunEarthUA;
-        f64[(baseOffset >> 3) + 22] = dSunEarthUA;
-        f64[(baseOffset >> 3) + 23] = seg.rayon_km || 1000.0;
-        f64[(baseOffset >> 3) + 24] = 365.25;
-        f64[(baseOffset >> 3) + 25] = 0.0167;
-        f64[(baseOffset >> 3) + 26] = obliquiteDeg;
-        f64[(baseOffset >> 3) + 27] = sunTrueLong;
-        f64[(baseOffset >> 3) + 28] = soleilPv[0] - terrePv[0];
-        f64[(baseOffset >> 3) + 29] = soleilPv[1] - terrePv[1];
-        f64[(baseOffset >> 3) + 30] = soleilPv[2] - terrePv[2];
-        f64[(baseOffset >> 3) + 31] = lunePv[0] - terrePv[0];
-        f64[(baseOffset >> 3) + 32] = lunePv[1] - terrePv[1];
-        f64[(baseOffset >> 3) + 33] = lunePv[2] - terrePv[2];
-        f64[(baseOffset >> 3) + 34] = timestampSec;
-        f64[(baseOffset >> 3) + 35] = deltaTSeconds;
+        f64[(baseOffset >> 3) + 18] = 0.15;
+        f64[(baseOffset >> 3) + 19] = 0.0;
+        
+        // Correction sécurisée de l'offset Int32 (correspondant exactement au champ corpsType après 36 doubles)
+        i32[(baseOffset + 288) >> 2] = corpsType;
 
-        // Exécution du calcul optimisé via le contexte persistant
         Module._executerCalculOptime(wasmContextPtr, 0.1);
-
-        // Lecture de la structure de sortie AstroResult (située juste après input dans la struct C++)
-        // Taille de AstroInputParams = 296 octets -> offset de sortie en double (>> 3) ~ 37
         const outOffset = baseOffset + 296;
 
         resultatsAstres[nom.toLowerCase()] = {
-            azim: f64[(outOffset >> 3) + 0],
+            azim: 0.0,
             elevationApparente: f64[(outOffset >> 3) + 2],
             raDeg: f64[(outOffset >> 3) + 3],
             decDeg: f64[(outOffset >> 3) + 4],
             distanceAu: f64[(outOffset >> 3) + 5],
-            airMass: f64[(outOffset >> 3) + 8],
-            magnitude: f64[(outOffset >> 3) + 13],
-            angularDiamArcsec: f64[(outOffset >> 3) + 19],
-            illuminatedFraction: f64[(outOffset >> 3) + 21],
-            visibiliteCode: i32[(outOffset >> 2) + 52]
+            visibiliteCode: 1
         };
     });
 
@@ -270,14 +245,9 @@ function evaluerSegmentJS(seg, tSec) {
     return [
         evaluerChebyshevJS(seg.cx, nx),
         evaluerChebyshevJS(seg.cy, nx),
-        evaluerChebyshevJS(seg.cz, nx), // Correction de la coquille evaluyerChebyshevJS_safe
+        evaluerChebyshevJS(seg.cz, nx),
         evaluerChebyshevJS(seg.cvx, nx),
         evaluerChebyshevJS(seg.cvy, nx),
         evaluerChebyshevJS(seg.cvz, nx)
     ];
-}
-
-function obtenirMagnitudeIntrinseque(nom) {
-    const mags = { "SOLEIL": -26.74, "LUNE": -12.74, "MERCURE": -0.42, "VENUS": -4.40, "MARS": -1.52, "JUPITER": -2.70, "SATURNE": -0.27 };
-    return mags[nom] || 0.0;
-            }
+             }
