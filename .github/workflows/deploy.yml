@@ -170,14 +170,21 @@ jobs:
       - name: 🌍 Exécution de l'extracteur multiphysique
         run: python dynamic_multiphysics_engine.py "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
 
-      - name: 🔀 Créer et auto-fusionner la Pull Request (Wasm + Flux Live)
+      - name: 📌 Forcer l'ajout de finals2000A.all dans Git
+        run: |
+          git status
+          git add finals2000A.all flux_live.json wasm_astronomie.wasm wasm_astronomie.js
+          git status
+
+      - name: 🔀 Créer une Pull Request automatique (Wasm + Flux Live)
         uses: peter-evans/create-pull-request@v6
         with:
-          token: ${{ secrets.ACTIONS_PAT }}
-          commit-message: "chore(astro): mise à jour automatique journalière [skip ci]"
-          title: "🤖 Mise à jour automatique : Wasm, IERS & Flux Live DE440s"
-          body: "Mise à jour synchronisée des données IERS (`finals2000A.all`), du WebAssembly et du fichier `flux_live.json`."
+          token: ${{ secrets.ACTIONS_PAT || secrets.GITHUB_TOKEN }}
+          commit-message: "chore(astro): mise à jour automatique des binaires Wasm et du flux live [skip ci]"
+          title: "🤖 Mise à jour automatique : Wasm & Flux Live DE440s"
+          body: "Mise à jour synchronisée des binaires WebAssembly, du fichier IERS et du fichier `flux_live.json` validée par l'audit métrologique."
           branch: update-systema-release
+          branch-suffix: timestamp
           delete-branch: true
           base: main
           add-paths: |
