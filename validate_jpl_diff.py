@@ -1,3 +1,7 @@
+
+
+Icône PY
+validate_jpl_diff
 #!/usr/bin/env python3
 """
 SYSTEMA SENTINELA — VALIDATEUR CROISÉ RÉEL JPL HORIZONS vs MOTEUR LOCAL (Dynamique)
@@ -20,10 +24,12 @@ CORPS_MAPPING = {
     "lune": ["moon", 301],
     "moon": ["moon", 301],
     "mercure": ["mercury barycenter", "mercury", 1],
+    "mercury": ["mercury barycenter", "mercury", 1],
     "venus": ["venus barycenter", "venus", 2],
     "mars": ["mars barycenter", "mars", 4],
     "jupiter": ["jupiter barycenter", 5],
     "saturne": ["saturn barycenter", 6],
+    "saturn": ["saturn barycenter", 6],
     "uranus": ["uranus barycenter", 7],
     "neptune": ["neptune barycenter", 8],
 }
@@ -115,6 +121,9 @@ def executer_validation(
     lon=5.358507,
     alt=49.8,
     jd_scale="tt",
+    seuil_arcsec=1.0,
+    temp_c=None,
+    pres_hpa=None,
 ):
     donnees_jpl = charger_csv_jpl_horizons(chemin_csv)
     if not donnees_jpl:
@@ -137,7 +146,10 @@ def executer_validation(
     times = convertir_jd_vers_timescale(ts, jd_values, jd_scale)
 
     astrometric = station.at(times).observe(astre)
-    alt_local, az_local, _ = astrometric.apparent().altaz()
+    if temp_c is not None and pres_hpa is not None:
+        alt_local, az_local, _ = astrometric.apparent().altaz(temperature_C=temp_c, pressure_mbar=pres_hpa)
+    else:
+        alt_local, az_local, _ = astrometric.apparent().altaz()
 
     az_sf = az_local.degrees
     alt_sf = alt_local.degrees
@@ -154,16 +166,17 @@ def executer_validation(
     erreur_max = max(erreurs_arcsec)
     erreur_moy = sum(erreurs_arcsec) / len(erreurs_arcsec)
 
-    print(f"\n--- RAPPORT DE VALIDATION SUB-ARCSEC : {corps_cible.upper()} ---")
+    print(f"\n--- RAPPORT DE VALIDATION : {corps_cible.upper()} ---")
     print(f"Station / Échelle JD     : lat={lat:.6f}°, lon={lon:.6f}°, alt={alt:.2f}m | JD={jd_scale.upper()}")
+    print(f"Seuil de tolérance      : {seuil_arcsec:.4f} arcsecondes")
     print(f"Nombre de points comparés : {len(erreurs_arcsec)}")
     print(f"Écart angulaire moyen     : {erreur_moy:.4f} arcsecondes")
     print(f"Écart angulaire maximal   : {erreur_max:.4f} arcsecondes")
 
-    if erreur_max <= 36.0:
-        print("✅ RÉSULTAT : Conforme aux exigences de précision sub-arcsecondique (<= 0,01°).")
+    if erreur_max <= seuil_arcsec:
+        print(f"OK : Écart maximal <= {seuil_arcsec:.4f} arcsecondes.")
     else:
-        print("⚠️ ATTENTION : L'écart dépasse la tolérance de 0,01° sur certains points.")
+        print(f"ATTENTION : L'écart maximal ({erreur_max:.4f}\") dépasse le seuil de {seuil_arcsec:.4f}\".")
 
 
 if __name__ == "__main__":
@@ -171,7 +184,7 @@ if __name__ == "__main__":
         description="Validateur d'éphémérides dynamique Systema Sentinela vs JPL Horizons"
     )
     parser.add_argument("csv", type=str, help="Chemin vers le fichier CSV exporté depuis JPL Horizons")
-    parser.add_argument("--corps", type=str, default="sun", help="Nom du corps (ex: sun, moon, mars, venus)")
+    parser.add_argument("--corps", type=str, default="sun", help="Nom du corps (ex: sun, moon, mars, venus, saturn)")
     parser.add_argument("--bsp", type=str, default="de440s.bsp", help="Fichier d'éphémérides JPL BSP")
     parser.add_argument("--lat", type=float, default=43.284356, help="Latitude de la station en degrés décimaux")
     parser.add_argument("--lon", type=float, default=5.358507, help="Longitude de la station en degrés décimaux")
@@ -183,6 +196,9 @@ if __name__ == "__main__":
         choices=["tt", "utc", "tdb"],
         help="Échelle de temps de la colonne JD du CSV JPL Horizons (tt, utc ou tdb)",
     )
+    parser.add_argument("--seuil-arcsec", type=float, default=1.0, help="Seuil maximal accepté en arcsecondes")
+    parser.add_argument("--temp-c", type=float, default=None, help="Température (°C) pour réfraction optionnelle")
+    parser.add_argument("--pres-hpa", type=float, default=None, help="Pression (hPa / mbar) pour réfraction optionnelle")
     args = parser.parse_args()
 
     executer_validation(
@@ -193,4 +209,8 @@ if __name__ == "__main__":
         lon=args.lon,
         alt=args.alt,
         jd_scale=args.jd_scale,
+        seuil_arcsec=args.seuil_arcsec,
+        temp_c=args.temp_c,
+        pres_hpa=args.pres_hpa,
     )
+    
