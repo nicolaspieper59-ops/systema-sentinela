@@ -1,13 +1,5 @@
 
 
-Icône PY
-validate_jpl_diff
-#!/usr/bin/env python3
-"""
-SYSTEMA SENTINELA — VALIDATEUR CROISÉ RÉEL JPL HORIZONS vs MOTEUR LOCAL (Dynamique)
-Compare un export CSV de NASA JPL Horizons avec les éphémérides calculées via Skyfield.
-"""
-
 import argparse
 import sys
 import numpy as np
