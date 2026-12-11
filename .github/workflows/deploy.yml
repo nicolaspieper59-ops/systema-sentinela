@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: "pages"
+  group: "pages-${{ github.ref_name }}"
   cancel-in-progress: true
 
 permissions:
@@ -30,52 +30,27 @@ permissions:
 jobs:
   build-wasm:
     runs-on: ubuntu-latest
-    outputs:
-      wasm_hash: ${{ steps.hash.outputs.checksum }}
     steps:
-      - name: 📥 Cloner le dépôt
+      - name: Cloner le depot
         uses: actions/checkout@v4
 
-      - name: 📥 Téléchargement robuste et forcé des données IERS & JPL
-        run: |
-          python3 -c "
-          import urllib.request, os
-          
-          if os.path.exists('finals2000A.all') and os.path.getsize('finals2000A.all') < 1000:
-              print('Fichier finals2000A.all invalide ou vide détecté. Suppression...')
-              os.remove('finals2000A.all')
-
-          if not os.path.exists('finals2000A.all'):
-              url_iers = 'https://datacenter.iers.org/data/latest/finals2000A.all'
-              try:
-                  print('Téléchargement de finals2000A.all depuis l''IERS...')
-                  urllib.request.urlretrieve(url_iers, 'finals2000A.all')
-                  print('Succès. Taille :', os.path.getsize('finals2000A.all'), 'octets')
-              except Exception as e:
-                  print(f'Erreur IERS : {e}')
-
-          url_bsp = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp'
-          if not os.path.exists('de440s.bsp') or os.path.getsize('de440s.bsp') < 10000000:
-              urllib.request.urlretrieve(url_bsp, 'de440s.bsp')
-          "
-
-      - name: ⚙️ Configurer Emscripten SDK
+      - name: Configurer Emscripten SDK
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: 3.1.64
           actions-cache-folder: 'emsdk-cache'
 
-      - name: 💾 Cache des objets de compilation SOFA/Wasm
+      - name: Cache des objets de compilation SOFA/Wasm
         uses: actions/cache@v4
         with:
           path: |
             build_sofa/
             lib/sofa/
-          key: sofa-wasm-v2-${{ hashFiles('lib/sofa/src/*.c', 'astro_engine.cpp') }}
+          key: sofa-wasm-v3-${{ hashFiles('astro_engine.cpp', 'src/astro_engine.cpp', '.github/workflows/deploy.yml') }}
           restore-keys: |
-            sofa-wasm-v2-
+            sofa-wasm-v3-
 
-      - name: 📂 Préparation de la bibliothèque SOFA C / ERFA
+      - name: Preparation de la bibliotheque SOFA C / ERFA
         run: |
           rm -rf lib/sofa
           mkdir -p lib/sofa/src
@@ -103,8 +78,8 @@ jobs:
           else
             touch lib/sofa/src/sofam.h
           fi
-      
-      - name: 🔨 Compilation C++ & SOFA vers WebAssembly (Wasm)
+
+      - name: Compilation C++ & SOFA vers WebAssembly (Wasm)
         run: |
           SRC_FILE=$([ -f "astro_engine.cpp" ] && echo "astro_engine.cpp" || echo "src/astro_engine.cpp")
           mkdir -p build_sofa
@@ -117,11 +92,11 @@ jobs:
           em++ "$SRC_FILE" build_sofa/*.o -O3 -std=c++17 \
             -I lib/sofa/src -I src/ \
             -s WASM=1 -s FORCE_FILESYSTEM=1 -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerBilanIncertitudeGUM','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_chargerCoefficientsEGM','_eraEra00','_malloc','_free']" \
+            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_calculerOndulationGeoid','_chargerCoefficientsEGM','_tailleAstroInputParams','_tailleAstroResult','_offsetGumUncertaintyBudget','_offsetAstroResult','_malloc','_free']" \
             -s EXPORTED_RUNTIME_METHODS="['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']" \
             -o wasm_astronomie.js
 
-      - name: 📦 Sauvegarde des artefacts Wasm
+      - name: Sauvegarde des artefacts Wasm
         uses: actions/upload-artifact@v4
         with:
           name: compiled-wasm
@@ -133,55 +108,62 @@ jobs:
     needs: [build-wasm]
     runs-on: ubuntu-latest
     steps:
-      - name: 📥 Cloner le dépôt
+      - name: Cloner le depot
         uses: actions/checkout@v4
 
-      - name: 📥 Récupérer les binaires Wasm compilés
+      - name: Recuperer les binaires Wasm compiles
         uses: actions/download-artifact@v4
         with:
           name: compiled-wasm
 
-      - name: 🐍 Configurer Python 3.11
+      - name: Configurer Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: 📦 Installer les dépendances Python
-        run: pip install spiceypy numpy skyfield scipy requests
+      - name: Installer les dependances Python
+        run: pip install numpy skyfield scipy requests
 
-      - name: 🛰️ Cache du noyau JPL DE440s
+      - name: Cache du noyau JPL DE440s
         uses: actions/cache@v4
         with:
           path: de440s.bsp
           key: de440s-bsp-kernel-v1
 
-      - name: 📥 Téléchargement robuste et forcé des données de référence
+      - name: Telechargement des donnees de reference IERS & JPL
         run: |
           python3 -c "
-          import urllib.request, os
-          
+          import os, shutil, urllib.request
+
           if os.path.exists('finals2000A.all') and os.path.getsize('finals2000A.all') < 1000:
-              print('Fichier finals2000A.all invalide ou vide détecté. Suppression...')
               os.remove('finals2000A.all')
 
-          if not os.path.exists('finals2000A.all'):
-              url_iers = 'https://datacenter.iers.org/data/latest/finals2000A.all'
-              try:
-                  print('Téléchargement de finals2000A.all depuis l''IERS...')
-                  urllib.request.urlretrieve(url_iers, 'finals2000A.all')
-                  print('Succès. Taille :', os.path.getsize('finals2000A.all'), 'octets')
-              except Exception as e:
-                  print(f'Erreur IERS : {e}')
+          url_iers = 'https://datacenter.iers.org/data/latest/finals2000A.all'
+          try:
+              req = urllib.request.Request(url_iers, headers={'User-Agent': 'SystemaSentinela/1.0'})
+              with urllib.request.urlopen(req, timeout=15) as resp, open('finals2000A.all.tmp', 'wb') as out:
+                  shutil.copyfileobj(resp, out)
+              if os.path.getsize('finals2000A.all.tmp') >= 1000:
+                  os.replace('finals2000A.all.tmp', 'finals2000A.all')
+                  print('IERS mis a jour :', os.path.getsize('finals2000A.all'), 'octets')
+              else:
+                  os.remove('finals2000A.all.tmp')
+          except Exception as e:
+              if os.path.exists('finals2000A.all.tmp'):
+                  os.remove('finals2000A.all.tmp')
+              print(f'Avertissement IERS (repli fichier local si present) : {e}')
 
           url_bsp = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp'
           if not os.path.exists('de440s.bsp') or os.path.getsize('de440s.bsp') < 10000000:
               urllib.request.urlretrieve(url_bsp, 'de440s.bsp')
           "
 
-      - name: 🌍 Exécution de l'extracteur multiphysique
-        run: python dynamic_multiphysics_engine.py "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
+      - name: Execution de l'extracteur multiphysique
+        run: |
+          SCRIPT_PY=$([ -f "dynamic_multiphysics_engine.py" ] && echo "dynamic_multiphysics_engine.py" || echo "dynamic_multiphysics_engine (11).py")
+          python3 "$SCRIPT_PY" "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
 
-      - name: 📦 Sauvegarde des données dynamiques (Flux & IERS)
+      - name: Sauvegarde des donnees dynamiques (Flux & IERS)
         uses: actions/upload-artifact@v4
         with:
           name: dynamic-data
@@ -189,26 +171,17 @@ jobs:
             flux_live.json
             finals2000A.all
 
-      - name: 📌 Forcer l'ajout sécurisé des fichiers modifiés
-        run: |
-          git status
-          [ -f finals2000A.all ] && git add finals2000A.all
-          [ -f flux_live.json ] && git add flux_live.json
-          [ -f wasm_astronomie.wasm ] && git add wasm_astronomie.wasm
-          [ -f wasm_astronomie.js ] && git add wasm_astronomie.js
-          git status
-
-      - name: 🔀 Créer une Pull Request automatique (Wasm + Flux Live)
+      - name: Creer une Pull Request automatique (Wasm + Flux Live)
         uses: peter-evans/create-pull-request@v6
         with:
           token: ${{ secrets.ACTIONS_PAT || secrets.GITHUB_TOKEN }}
-          commit-message: "chore(astro): mise à jour automatique des binaires Wasm et du flux live [skip ci]"
-          title: "🤖 Mise à jour automatique : Wasm & Flux Live DE440s"
-          body: "Mise à jour synchronisée des binaires WebAssembly, du fichier IERS et du fichier `flux_live.json` validée par l'audit métrologique."
+          commit-message: "chore(astro): mise a jour automatique des binaires Wasm et du flux live [skip ci]"
+          title: "Mise a jour automatique : Wasm & Flux Live DE440s"
+          body: "Mise a jour synchronisee des binaires WebAssembly, du fichier IERS et du fichier flux_live.json."
           branch: update-systema-release
           branch-suffix: timestamp
           delete-branch: true
-          base: main
+          base: ${{ github.ref_name }}
           add-paths: |
             wasm_astronomie.wasm
             wasm_astronomie.js
@@ -220,27 +193,31 @@ jobs:
     needs: [build-wasm, extract-data]
     runs-on: ubuntu-latest
     steps:
-      - name: 📥 Cloner le dépôt
+      - name: Cloner le depot
         uses: actions/checkout@v4
 
-      - name: 📥 Récupérer les binaires Wasm compilés
+      - name: Recuperer les binaires Wasm compiles
         uses: actions/download-artifact@v4
         with:
           name: compiled-wasm
 
-      - name: 📥 Récupérer les données dynamiques
+      - name: Recuperer les donnees dynamiques
         uses: actions/download-artifact@v4
         with:
           name: dynamic-data
 
-      - name: 📂 Assemblage du site Web
+      - name: Assemblage du site Web
         run: |
           mkdir -p public_site
-          cp -f index.html manifest.json sw.js worker.js three.min.js public_site/ 2>/dev/null || true
+          HTML_SRC=$([ -f "index.html" ] && echo "index.html" || echo "index (38).html")
+          WORKER_SRC=$([ -f "worker.js" ] && echo "worker.js" || echo "worker (12) (3).js")
+          [ -f "$HTML_SRC" ] && cp -f "$HTML_SRC" public_site/index.html
+          [ -f "$WORKER_SRC" ] && cp -f "$WORKER_SRC" public_site/worker.js
+          cp -f manifest.json sw.js three.min.js public_site/ 2>/dev/null || true
           cp -rf textures public_site/ 2>/dev/null || true
           cp -f wasm_astronomie.js wasm_astronomie.wasm flux_live.json finals2000A.all public_site/ 2>/dev/null || true
 
-      - name: 📦 Préparation de l'artefact GitHub Pages
+      - name: Preparation de l'artefact GitHub Pages
         uses: upload-pages-artifact@v4
         with:
           path: 'public_site'
@@ -252,6 +229,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: 🚀 Déploiement vers GitHub Pages
+      - name: Deploiement vers GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
