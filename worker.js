@@ -1,5 +1,5 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.76 - Validation & Champs complets)
+ * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.81 - Zéro fiction + Offsets alignés + Budget GUM)
  */
 
 let jplMatrixData = null;
@@ -8,18 +8,21 @@ let egmTableauCoeffs = null;
 let wasmPret = false;
 let wmmPret = false;
 let wasmContextPtr = null;
-let iersEopCourant = { xp_arcsec: 0.0, yp_arcsec: 0.0, ut1_utc_sec: -0.0547 };
+let iersEopCourant = { xp_arcsec: null, yp_arcsec: null, ut1_utc_sec: null };
+
+const UA_EN_KM = 149597870.7;
+const DELTA_T_DEFAUT_SEC = 69.184;
 
 const RAYONS_CORPS_KM = {
     soleil: 696340.0, sun: 696340.0,
     lune: 1737.4, moon: 1737.4,
     mercure: 2439.7, mercury: 2439.7,
     venus: 6051.8,
-    mars: 3389.5,
-    jupiter: 69911.0,
-    saturne: 58232.0, saturn: 58232.0,
-    uranus: 25362.0,
-    neptune: 24622.0
+    mars: 3396.2,
+    jupiter: 71492.0,
+    saturne: 60268.0, saturn: 60268.0,
+    uranus: 25559.0,
+    neptune: 24764.0
 };
 
 var Module = {
@@ -48,9 +51,9 @@ self.onmessage = function (e) {
                 if (data.matrix.ALMANACH && data.matrix.ALMANACH.iers_eop) {
                     const eop = data.matrix.ALMANACH.iers_eop;
                     iersEopCourant = {
-                        xp_arcsec: estNombreFini(eop.xp_arcsec) ? eop.xp_arcsec : 0.0,
-                        yp_arcsec: estNombreFini(eop.yp_arcsec) ? eop.yp_arcsec : 0.0,
-                        ut1_utc_sec: estNombreFini(eop.ut1_utc_sec) ? eop.ut1_utc_sec : -0.0547
+                        xp_arcsec: estNombreFini(eop.xp_arcsec) ? eop.xp_arcsec : iersEopCourant.xp_arcsec,
+                        yp_arcsec: estNombreFini(eop.yp_arcsec) ? eop.yp_arcsec : iersEopCourant.yp_arcsec,
+                        ut1_utc_sec: estNombreFini(eop.ut1_utc_sec) ? eop.ut1_utc_sec : iersEopCourant.ut1_utc_sec
                     };
                 }
                 self.postMessage({ type: 'JPL_MATRIX_UPDATED' });
@@ -87,7 +90,7 @@ self.onmessage = function (e) {
                 break;
 
             case 'COMPUTE':
-                if (!wasmPret || !wmmPret || !wmmTableauCoeffs || !wasmContextPtr) return;
+                if (!wasmPret || !wasmContextPtr) return;
                 traiterCalculsWasmStricts(data);
                 break;
         }
@@ -100,9 +103,33 @@ function estNombreFini(val) {
     return typeof val === 'number' && Number.isFinite(val);
 }
 
-function lireDoubleFini(f64, baseDoubleIdx, offsetIdx, fallback = 0.0) {
+function lireDoubleFini(f64, baseDoubleIdx, offsetIdx, fallback = NaN) {
     const val = f64[baseDoubleIdx + offsetIdx];
     return estNombreFini(val) ? val : fallback;
+}
+
+function lireDoubleOuNull(f64, outDoubleIdx, champDoubleIdx) {
+    const val = f64[outDoubleIdx + champDoubleIdx];
+    return estNombreFini(val) ? val : null;
+}
+
+function lireOffsetsStructureWasm() {
+    const tailleInput = (typeof Module._tailleAstroInputParams === 'function')
+        ? Number(Module._tailleAstroInputParams())
+        : 288;
+    const tailleResult = (typeof Module._tailleAstroResult === 'function')
+        ? Number(Module._tailleAstroResult())
+        : 240;
+    const offsetBudget = (typeof Module._offsetGumUncertaintyBudget === 'function')
+        ? Number(Module._offsetGumUncertaintyBudget())
+        : 608;
+    return {
+        offsetInput: 0,
+        offsetOutput: estNombreFini(tailleInput) && tailleInput > 0 ? tailleInput : 288,
+        offsetBudget: estNombreFini(offsetBudget) && offsetBudget > 0 ? offsetBudget : 608,
+        tailleInput,
+        tailleResult
+    };
 }
 
 function analyserTexteWMMStricte(texte) {
@@ -125,6 +152,144 @@ function analyserTexteWMMStricte(texte) {
         }
     }
     return coeffs;
+}
+
+function calculerAnneeDecimaleUtc(timestampMs) {
+    const d = new Date(timestampMs);
+    const annee = d.getUTCFullYear();
+    const debutAnnee = Date.UTC(annee, 0, 1, 0, 0, 0);
+    const finAnnee = Date.UTC(annee + 1, 0, 1, 0, 0, 0);
+    return annee + (timestampMs - debutAnnee) / (finAnnee - debutAnnee);
+}
+
+function calculerWMM2025Complet(latDeg, lonDeg, altMeters, timestampMs, coeffs) {
+    if (!Array.isArray(coeffs) || coeffs.length === 0) return null;
+
+    const deg2rad = Math.PI / 180.0;
+    const rad2deg = 180.0 / Math.PI;
+    const a = 6378.137;
+    const f = 1.0 / 298.257223563;
+    const e2 = f * (2.0 - f);
+    const r0 = 6371.2;
+
+    const phi = latDeg * deg2rad;
+    const lam = lonDeg * deg2rad;
+    const hKm = altMeters / 1000.0;
+
+    const sinPhi = Math.sin(phi);
+    const cosPhi = Math.cos(phi);
+    const rc = a / Math.sqrt(1.0 - e2 * sinPhi * sinPhi);
+
+    const p = (rc + hKm) * cosPhi;
+    const z = (rc * (1.0 - e2) + hKm) * sinPhi;
+    const r = Math.hypot(p, z);
+    const phiGc = Math.asin(Math.max(-1.0, Math.min(1.0, z / r)));
+    const cosPsi = Math.cos(phi - phiGc);
+    const sinPsi = Math.sin(phi - phiGc);
+
+    const sinTheta = Math.cos(phiGc);
+    const cosTheta = Math.sin(phiGc);
+
+    const nMax = 12;
+    const P = Array.from({ length: nMax + 2 }, () => new Float64Array(nMax + 2));
+    const dP = Array.from({ length: nMax + 2 }, () => new Float64Array(nMax + 2));
+    P[0][0] = 1.0;
+
+    for (let n = 1; n <= nMax; n++) {
+        for (let m = 0; m <= n; m++) {
+            if (n === m) {
+                const factor = Math.sqrt((2.0 * n - 1.0) / (2.0 * n));
+                P[n][m] = factor * sinTheta * P[n - 1][m - 1];
+                dP[n][m] = factor * (cosTheta * P[n - 1][m - 1] + sinTheta * dP[n - 1][m - 1]);
+            } else if (n === 1 && m === 0) {
+                P[1][0] = cosTheta * P[0][0];
+                dP[1][0] = -sinTheta * P[0][0] + cosTheta * dP[0][0];
+            } else {
+                const k = ((n - 1) * (n - 1) - m * m) / ((2 * n - 1) * (2 * n - 3));
+                P[n][m] = cosTheta * P[n - 1][m] - k * P[n - 2][m];
+                dP[n][m] = -sinTheta * P[n - 1][m] + cosTheta * dP[n - 1][m] - k * dP[n - 2][m];
+            }
+        }
+    }
+
+    const S = Array.from({ length: nMax + 2 }, () => new Float64Array(nMax + 2));
+    S[0][0] = 1.0;
+    for (let n = 1; n <= nMax; n++) {
+        S[n][0] = S[n - 1][0] * (2 * n - 1) / n;
+        for (let m = 1; m <= n; m++) {
+            const delta = (m === 1) ? 2.0 : 1.0;
+            S[n][m] = S[n][m - 1] * Math.sqrt(delta * (n - m + 1) / (n + m));
+        }
+    }
+    for (let n = 1; n <= nMax; n++) {
+        for (let m = 0; m <= n; m++) {
+            P[n][m] *= S[n][m];
+            dP[n][m] *= S[n][m];
+        }
+    }
+
+    const dt = calculerAnneeDecimaleUtc(timestampMs) - 2025.0;
+    const cosMLam = new Float64Array(nMax + 1);
+    const sinMLam = new Float64Array(nMax + 1);
+    for (let m = 0; m <= nMax; m++) {
+        cosMLam[m] = Math.cos(m * lam);
+        sinMLam[m] = Math.sin(m * lam);
+    }
+
+    const ratioPow = new Float64Array(nMax + 3);
+    const ratio = r0 / r;
+    ratioPow[0] = 1.0;
+    for (let k = 1; k <= nMax + 2; k++) ratioPow[k] = ratioPow[k - 1] * ratio;
+
+    let bxGc = 0.0, byGc = 0.0, bzGc = 0.0;
+    let dbxGc = 0.0, dbyGc = 0.0, dbzGc = 0.0;
+    const safeSinTheta = Math.abs(sinTheta) > 1e-8 ? sinTheta : 1e-8;
+
+    for (const c of coeffs) {
+        const { n, m, gnm, hnm, dgnm, dhnm } = c;
+        if (n < 1 || n > nMax || m < 0 || m > n) continue;
+        const g = gnm + dt * dgnm;
+        const h = hnm + dt * dhnm;
+        const rp = ratioPow[n + 2];
+
+        const termCos = g * cosMLam[m] + h * sinMLam[m];
+        const dTermCos = dgnm * cosMLam[m] + dhnm * sinMLam[m];
+        const termSin = m * (g * sinMLam[m] - h * cosMLam[m]);
+        const dTermSin = m * (dgnm * sinMLam[m] - dhnm * cosMLam[m]);
+
+        bxGc -= rp * termCos * dP[n][m];
+        byGc += rp * termSin * P[n][m] / safeSinTheta;
+        bzGc -= (n + 1) * rp * termCos * P[n][m];
+
+        dbxGc -= rp * dTermCos * dP[n][m];
+        dbyGc += rp * dTermSin * P[n][m] / safeSinTheta;
+        dbzGc -= (n + 1) * rp * dTermCos * P[n][m];
+    }
+
+    const x = bxGc * cosPsi - bzGc * sinPsi;
+    const y = byGc;
+    const zGeo = bxGc * sinPsi + bzGc * cosPsi;
+
+    const dx = dbxGc * cosPsi - dbzGc * sinPsi;
+    const dy = dbyGc;
+    const dzGeo = dbxGc * sinPsi + dbzGc * cosPsi;
+
+    const H = Math.hypot(x, y);
+    const F = Math.hypot(H, zGeo);
+    const decRad = Math.atan2(y, x);
+    const incRad = Math.atan2(zGeo, H);
+
+    const dF = F > 1e-6 ? (x * dx + y * dy + zGeo * dzGeo) / F : 0.0;
+    const dDecRad = H > 1e-6 ? (x * dy - y * dx) / (H * H) : 0.0;
+
+    return {
+        declination: decRad * rad2deg,
+        inclination: incRad * rad2deg,
+        totalIntensity: F,
+        horizontalIntensity: H,
+        secularVariationNt: dF,
+        secularDeclinationMin: dDecRad * rad2deg * 60.0
+    };
 }
 
 function analyserTexteEGM2008Stricte(texte) {
@@ -188,9 +353,10 @@ function validerEntreesCalcul(params) {
         timestampUtc: params.timestampUtc,
         coords: { lat: c.lat, lon: c.lon, alt: c.alt },
         meteo: {
-            tempC: estNombreFini(m.tempC) ? m.tempC : 15.0,
-            presHpa: estNombreFini(m.presHpa) && m.presHpa > 0.0 ? m.presHpa : 1013.25,
-            humiditePct: estNombreFini(m.humiditePct) ? Math.max(0.0, Math.min(100.0, m.humiditePct)) : 50.0
+            tempC: estNombreFini(m.tempC) ? m.tempC : NaN,
+            presHpa: estNombreFini(m.presHpa) && m.presHpa > 0.0 ? m.presHpa : NaN,
+            humiditePct: estNombreFini(m.humiditePct) ? Math.max(0.0, Math.min(100.0, m.humiditePct)) : NaN,
+            cloudCoverPct: estNombreFini(m.cloudCoverPct) ? Math.max(0.0, Math.min(100.0, m.cloudCoverPct)) : null
         }
     };
 }
@@ -213,10 +379,7 @@ function trouverSegmentTchebychev(segments, tSec) {
         s && estNombreFini(s.t_start) && estNombreFini(s.t_end) &&
         s.t_end > s.t_start && tSec >= s.t_start && tSec <= s.t_end
     );
-    if (exact) {
-        return { segment: exact, horsBornes: false };
-    }
-    // Repli borné au segment le plus proche sans extrapolation silencieuse non signalée
+    if (exact) return { segment: exact, horsBornes: false };
     const trie = segments
         .filter(s => s && estNombreFini(s.t_start) && estNombreFini(s.t_end))
         .sort((a, b) => a.t_start - b.t_start);
@@ -241,7 +404,7 @@ function evaluerChebyshevJS(c, x) {
 function evaluerSegmentJS(seg, tSec) {
     const denom = seg.t_end - seg.t_start;
     if (!estNombreFini(denom) || Math.abs(denom) < 1e-9) {
-        return [0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        return [NaN, NaN, NaN, NaN, NaN, NaN];
     }
     const x = (2.0 * tSec - (seg.t_start + seg.t_end)) / denom;
     const nx = Math.max(-1.0, Math.min(1.0, x));
@@ -255,11 +418,12 @@ function evaluerSegmentJS(seg, tSec) {
     ];
 }
 
-function determinerCodeVisibilite(elAppDeg) {
-    if (!estNombreFini(elAppDeg) || elAppDeg < 0.0) return 0; // Invisible / sous l'horizon
-    if (elAppDeg >= 10.0) return 1; // Œil nu / dégagé
-    if (elAppDeg >= 3.0) return 2;  // Jumelles / basse élévation
-    return 3;                        // Télescope / horizon ras
+function determinerCodeVisibilite(elAppDeg, cloudCoverPct) {
+    if (!estNombreFini(elAppDeg) || elAppDeg < 0.0) return 0;
+    if (estNombreFini(cloudCoverPct) && cloudCoverPct >= 95.0) return 0;
+    if (elAppDeg >= 10.0) return 1;
+    if (elAppDeg >= 3.0) return 2;
+    return 3;
 }
 
 function traiterCalculsWasmStricts(rawParams) {
@@ -267,41 +431,66 @@ function traiterCalculsWasmStricts(rawParams) {
 
     const { timestampUtc, coords, meteo } = validerEntreesCalcul(rawParams);
     const timestampSec = timestampUtc / 1000.0;
-    const deltaTSeconds = 69.184;
-    const ut1UtcSec = estNombreFini(iersEopCourant.ut1_utc_sec) ? iersEopCourant.ut1_utc_sec : -0.0547;
-    const tEphemerideSec = timestampSec + (deltaTSeconds + ut1UtcSec);
+
+    const deltaTSeconds = DELTA_T_DEFAUT_SEC;
+    const ut1UtcSec = estNombreFini(iersEopCourant.ut1_utc_sec) ? iersEopCourant.ut1_utc_sec : 0.0;
+    const xpArcsec = estNombreFini(iersEopCourant.xp_arcsec) ? iersEopCourant.xp_arcsec : 0.0;
+    const ypArcsec = estNombreFini(iersEopCourant.yp_arcsec) ? iersEopCourant.yp_arcsec : 0.0;
+
+    // Époque d'éphéméride en secondes TT
+    const tEphemerideSec = timestampSec + deltaTSeconds;
+    const tUt1Sec = timestampSec + ut1UtcSec;
 
     const metricsPtr = Module._malloc(4 * 8);
     let gastDeg, obliquiteDeg, sunTrueLong, eqTempsMin;
     try {
-        Module._calculerParametresSiderauxEtSolaires(timestampSec, coords.lon, deltaTSeconds, metricsPtr);
-        eqTempsMin = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 0, 0.0);
-        obliquiteDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 1, 0.0);
-        sunTrueLong = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 2, 0.0);
-        gastDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 3, 0.0);
+        Module._calculerParametresSiderauxEtSolaires(tUt1Sec, coords.lon, deltaTSeconds - ut1UtcSec, metricsPtr);
+        eqTempsMin = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 0, NaN);
+        obliquiteDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 1, NaN);
+        sunTrueLong = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 2, NaN);
+        gastDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 3, NaN);
     } finally {
         Module._free(metricsPtr);
     }
 
-    let geoidOndulationM = 0.0;
+    let geoidOndulationM = null;
     if (typeof Module._calculerOndulationGeoideEGM === 'function') {
         const rawGeoid = Module._calculerOndulationGeoideEGM(coords.lat, coords.lon);
-        geoidOndulationM = estNombreFini(rawGeoid) ? rawGeoid : 0.0;
+        if (estNombreFini(rawGeoid)) geoidOndulationM = parseFloat(rawGeoid.toFixed(2));
     }
+
+    const wmmResult = (wmmPret && Array.isArray(wmmTableauCoeffs) && wmmTableauCoeffs.length > 0)
+        ? calculerWMM2025Complet(coords.lat, coords.lon, coords.alt, timestampUtc, wmmTableauCoeffs)
+        : null;
 
     const dataBodies = jplMatrixData.DATA;
     const terreRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["TERRE", "EARTH"]), tEphemerideSec);
     const soleilRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["SOLEIL", "SUN"]), tEphemerideSec);
+    const luneRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["LUNE", "MOON"]), tEphemerideSec);
 
     const terrePv = terreRes.segment ? evaluerSegmentJS(terreRes.segment, tEphemerideSec) : [0, 0, 0, 0, 0, 0];
     const soleilPv = soleilRes.segment ? evaluerSegmentJS(soleilRes.segment, tEphemerideSec) : [0, 0, 0, 0, 0, 0];
+    const lunePv = luneRes.segment ? evaluerSegmentJS(luneRes.segment, tEphemerideSec) : [NaN, NaN, NaN, NaN, NaN, NaN];
 
-    const sunGeoX = soleilPv[0] - terrePv[0];
-    const sunGeoY = soleilPv[1] - terrePv[1];
-    const sunGeoZ = soleilPv[2] - terrePv[2];
+    const sunGeoX = estNombreFini(soleilPv[0] - terrePv[0]) ? (soleilPv[0] - terrePv[0]) : 0.0;
+    const sunGeoY = estNombreFini(soleilPv[1] - terrePv[1]) ? (soleilPv[1] - terrePv[1]) : 0.0;
+    const sunGeoZ = estNombreFini(soleilPv[2] - terrePv[2]) ? (soleilPv[2] - terrePv[2]) : 0.0;
+    const dSunEarthAu = Math.hypot(sunGeoX, sunGeoY, sunGeoZ) / UA_EN_KM;
+
+    const moonGeoX = estNombreFini(lunePv[0] - terrePv[0]) ? (lunePv[0] - terrePv[0]) : NaN;
+    const moonGeoY = estNombreFini(lunePv[1] - terrePv[1]) ? (lunePv[1] - terrePv[1]) : NaN;
+    const moonGeoZ = estNombreFini(lunePv[2] - terrePv[2]) ? (lunePv[2] - terrePv[2]) : NaN;
 
     const resultatsAstres = {};
     let alerteHorsBornes = Boolean(terreRes.horsBornes || soleilRes.horsBornes);
+
+    const { offsetOutput, offsetBudget } = lireOffsetsStructureWasm();
+    const baseOffset = wasmContextPtr;
+    const f64 = Module.HEAPF64;
+    const i32 = Module.HEAP32;
+    const baseDoubleIdx = baseOffset >> 3;
+
+    let budgetGumGlobal = null;
 
     Object.keys(dataBodies).forEach((nom) => {
         const nomLower = String(nom).toLowerCase();
@@ -310,23 +499,33 @@ function traiterCalculsWasmStricts(rawParams) {
         if (segInfo.horsBornes) alerteHorsBornes = true;
 
         const pv = evaluerSegmentJS(segInfo.segment, tEphemerideSec);
+        if (!estNombreFini(pv[0]) || !estNombreFini(pv[1]) || !estNombreFini(pv[2])) return;
+
         const xICRF = pv[0] - terrePv[0];
         const yICRF = pv[1] - terrePv[1];
         const zICRF = pv[2] - terrePv[2];
-        const vx = pv[3] - terrePv[3];
-        const vy = pv[4] - terrePv[4];
-        const vz = pv[5] - terrePv[5];
+        const vx = estNombreFini(pv[3] - terrePv[3]) ? (pv[3] - terrePv[3]) : 0.0;
+        const vy = estNombreFini(pv[4] - terrePv[4]) ? (pv[4] - terrePv[4]) : 0.0;
+        const vz = estNombreFini(pv[5] - terrePv[5]) ? (pv[5] - terrePv[5]) : 0.0;
+
+        let helioAu = null;
+        let dSunAstroAu = 0.0;
+        if (estNombreFini(soleilPv[0]) && estNombreFini(soleilPv[1]) && estNombreFini(soleilPv[2])) {
+            helioAu = [
+                (pv[0] - soleilPv[0]) / UA_EN_KM,
+                (pv[1] - soleilPv[1]) / UA_EN_KM,
+                (pv[2] - soleilPv[2]) / UA_EN_KM
+            ];
+            dSunAstroAu = Math.hypot(helioAu[0], helioAu[1], helioAu[2]);
+        }
 
         let corpsType = 0;
         if (nomLower === 'soleil' || nomLower === 'sun') corpsType = 1;
         else if (nomLower === 'lune' || nomLower === 'moon') corpsType = 2;
 
-        const rAstreKm = RAYONS_CORPS_KM[nomLower] || 0.0;
-
-        const baseOffset = wasmContextPtr;
-        const f64 = Module.HEAPF64;
-        const i32 = Module.HEAP32;
-        const baseDoubleIdx = baseOffset >> 3;
+        const rAstreKm = estNombreFini(segInfo.segment.rayon_km) && segInfo.segment.rayon_km > 0
+            ? segInfo.segment.rayon_km
+            : (RAYONS_CORPS_KM[nomLower] || 0.0);
 
         f64[baseDoubleIdx + 0] = xICRF;
         f64[baseDoubleIdx + 1] = yICRF;
@@ -334,85 +533,111 @@ function traiterCalculsWasmStricts(rawParams) {
         f64[baseDoubleIdx + 3] = vx;
         f64[baseDoubleIdx + 4] = vy;
         f64[baseDoubleIdx + 5] = vz;
-        f64[baseDoubleIdx + 6] = terrePv[3] || 0.0;
-        f64[baseDoubleIdx + 7] = terrePv[4] || 0.0;
-        f64[baseDoubleIdx + 8] = terrePv[5] || 0.0;
+        f64[baseDoubleIdx + 6] = estNombreFini(terrePv[3]) ? terrePv[3] : 0.0;
+        f64[baseDoubleIdx + 7] = estNombreFini(terrePv[4]) ? terrePv[4] : 0.0;
+        f64[baseDoubleIdx + 8] = estNombreFini(terrePv[5]) ? terrePv[5] : 0.0;
         f64[baseDoubleIdx + 9] = coords.lat;
         f64[baseDoubleIdx + 10] = coords.lon;
         f64[baseDoubleIdx + 11] = coords.alt;
-        f64[baseDoubleIdx + 12] = gastDeg * (Math.PI / 180.0);
-        f64[baseDoubleIdx + 13] = iersEopCourant.xp_arcsec;
-        f64[baseDoubleIdx + 14] = iersEopCourant.yp_arcsec;
+        f64[baseDoubleIdx + 12] = estNombreFini(gastDeg) ? (gastDeg * (Math.PI / 180.0)) : 0.0;
+        f64[baseDoubleIdx + 13] = xpArcsec;
+        f64[baseDoubleIdx + 14] = ypArcsec;
         f64[baseDoubleIdx + 15] = meteo.tempC;
         f64[baseDoubleIdx + 16] = meteo.presHpa;
         f64[baseDoubleIdx + 17] = meteo.humiditePct;
-        f64[baseDoubleIdx + 18] = 0.15;
-        f64[baseDoubleIdx + 19] = 0.0;
+        f64[baseDoubleIdx + 18] = NaN;
+        f64[baseDoubleIdx + 19] = NaN;
 
-        // Vecteurs solaires géocentriques et rayon de l'astre
-        f64[(baseOffset + 168) >> 3] = sunGeoX;
-        f64[(baseOffset + 176) >> 3] = sunGeoY;
-        f64[(baseOffset + 184) >> 3] = sunGeoZ;
-        f64[(baseOffset + 192) >> 3] = rAstreKm;
+        i32[(baseOffset + 160) >> 2] = corpsType;
 
-        i32[(baseOffset + 288) >> 2] = corpsType;
+        // Offsets exacts alignés avec AstroInputParams (168, 176, 184)
+        f64[(baseOffset + 168) >> 3] = dSunAstroAu;
+        f64[(baseOffset + 176) >> 3] = dSunEarthAu;
+        f64[(baseOffset + 184) >> 3] = rAstreKm;
+        f64[(baseOffset + 192) >> 3] = NaN;
+        f64[(baseOffset + 200) >> 3] = NaN;
+        f64[(baseOffset + 208) >> 3] = estNombreFini(obliquiteDeg) ? obliquiteDeg : NaN;
+        f64[(baseOffset + 216) >> 3] = estNombreFini(sunTrueLong) ? sunTrueLong : NaN;
+        f64[(baseOffset + 224) >> 3] = sunGeoX;
+        f64[(baseOffset + 232) >> 3] = sunGeoY;
+        f64[(baseOffset + 240) >> 3] = sunGeoZ;
+        f64[(baseOffset + 248) >> 3] = moonGeoX;
+        f64[(baseOffset + 256) >> 3] = moonGeoY;
+        f64[(baseOffset + 264) >> 3] = moonGeoZ;
+        f64[(baseOffset + 272) >> 3] = timestampSec;
+        f64[(baseOffset + 280) >> 3] = deltaTSeconds;
 
-        Module._executerCalculOptime(wasmContextPtr, 0.1);
-        const outDoubleIdx = (baseOffset + 296) >> 3;
+        Module._executerCalculOptime(wasmContextPtr, 0.0);
+        const outDoubleIdx = (baseOffset + offsetOutput) >> 3;
+        const budgetIdx = (baseOffset + offsetBudget) >> 3;
 
-        const azOut = lireDoubleFini(f64, outDoubleIdx, 0, 0.0);
-        const elevRefrOut = lireDoubleFini(f64, outDoubleIdx, 2, 0.0);
-        const raOut = lireDoubleFini(f64, outDoubleIdx, 3, 0.0);
-        const decOut = lireDoubleFini(f64, outDoubleIdx, 4, 0.0);
-        const distOut = lireDoubleFini(f64, outDoubleIdx, 5, 0.0);
+        const azOut = lireDoubleOuNull(f64, outDoubleIdx, 0);
+        const elevGeomOut = lireDoubleOuNull(f64, outDoubleIdx, 1);
+        const elevRefrOut = lireDoubleOuNull(f64, outDoubleIdx, 2);
+        const raOut = lireDoubleOuNull(f64, outDoubleIdx, 3);
+        const decOut = lireDoubleOuNull(f64, outDoubleIdx, 4);
+        const distOut = lireDoubleOuNull(f64, outDoubleIdx, 5);
+        const leverOut = lireDoubleOuNull(f64, outDoubleIdx, 6);
+        const coucherOut = lireDoubleOuNull(f64, outDoubleIdx, 7);
+        const airMassOut = lireDoubleOuNull(f64, outDoubleIdx, 8);
+        const deltaTOut = lireDoubleOuNull(f64, outDoubleIdx, 10);
+        const ghaOut = lireDoubleOuNull(f64, outDoubleIdx, 11);
+        const jdeOut = lireDoubleOuNull(f64, outDoubleIdx, 12);
+        const crepOut = lireDoubleOuNull(f64, outDoubleIdx, 17);
+        const visDurOut = lireDoubleOuNull(f64, outDoubleIdx, 18);
+        const angDiamOut = lireDoubleOuNull(f64, outDoubleIdx, 19);
+        const radVelOut = lireDoubleOuNull(f64, outDoubleIdx, 22);
 
-        const leverUtOut = lireDoubleFini(f64, outDoubleIdx, 6, -1.0);
-        const coucherUtOut = lireDoubleFini(f64, outDoubleIdx, 7, -1.0);
-        const airMassOut = lireDoubleFini(f64, outDoubleIdx, 8, 0.0);
-        const deltaTOut = lireDoubleFini(f64, outDoubleIdx, 10, deltaTSeconds);
-        const jdeOut = lireDoubleFini(f64, outDoubleIdx, 12, 2440587.5 + (timestampSec + deltaTSeconds) / 86400.0);
-        const moonPhaseOut = lireDoubleFini(f64, outDoubleIdx, 15, 0.0);
-        const astreAgeOut = lireDoubleFini(f64, outDoubleIdx, 16, 0.0);
-        const crepusculeUtOut = lireDoubleFini(f64, outDoubleIdx, 17, -1.0);
-        const dureeVisOut = lireDoubleFini(f64, outDoubleIdx, 18, 0.0);
-        const angDiamOut = lireDoubleFini(f64, outDoubleIdx, 19, 0.0);
-        const illumFracOut = lireDoubleFini(f64, outDoubleIdx, 21, 0.0);
-        const radVelOut = lireDoubleFini(f64, outDoubleIdx, 22, 0.0);
+        const gumAstre = {
+            rayleighLimitArcsec: lireDoubleOuNull(f64, budgetIdx, 0),
+            thermalFlexureArcsec: lireDoubleOuNull(f64, budgetIdx, 1),
+            osTimingErrorArcsec: lireDoubleOuNull(f64, budgetIdx, 2),
+            sensorRobustSigmaArcsec: lireDoubleOuNull(f64, budgetIdx, 3),
+            combinedUncertaintyArcsec: lireDoubleOuNull(f64, budgetIdx, 4),
+            expandedUncertaintyArcsec: lireDoubleOuNull(f64, budgetIdx, 5)
+        };
+        if (corpsType === 1 || !budgetGumGlobal) budgetGumGlobal = gumAstre;
 
         resultatsAstres[nomLower] = {
             azim: azOut,
             azimuth: azOut,
+            elevationGeometrique: elevGeomOut,
             elevationApparente: elevRefrOut,
             raDeg: raOut,
             decDeg: decOut,
-            distanceAu: distOut,
-            leverUT: leverUtOut,
-            coucherUT: coucherUtOut,
-            crepusculeUT: crepusculeUtOut,
-            dureeVisibiliteHeures: dureeVisOut,
-            airMass: airMassOut,
-            angularDiamArcsec: angDiamOut,
-            illuminatedFraction: illumFracOut,
-            moonPhasePct: moonPhaseOut,
-            astreAgeDays: astreAgeOut,
+            distanceAu: (estNombreFini(distOut) && distOut > 0) ? distOut : null,
+            helioAu: helioAu,
+            leverUT: (estNombreFini(leverOut) && leverOut >= 0) ? leverOut : null,
+            coucherUT: (estNombreFini(coucherOut) && coucherOut >= 0) ? coucherOut : null,
+            crepusculeUT: (estNombreFini(crepOut) && crepOut >= 0) ? crepOut : null,
+            dureeVisibiliteHeures: (estNombreFini(visDurOut) && visDurOut >= 0) ? visDurOut : null,
+            airMass: (estNombreFini(airMassOut) && airMassOut > 0) ? airMassOut : null,
+            angularDiamArcsec: (estNombreFini(angDiamOut) && angDiamOut > 0) ? angDiamOut : null,
+            illuminatedFraction: null,
+            moonPhasePct: null,
+            astreAgeDays: null,
             radialVelocityKmS: radVelOut,
+            ghaDeg: ghaOut,
             jde: jdeOut,
-            deltaT: deltaTOut,
+            deltaT: estNombreFini(deltaTOut) ? deltaTOut : deltaTSeconds,
+            gumBudget: gumAstre,
             horsBornesEphem: segInfo.horsBornes,
-            visibiliteCode: determinerCodeVisibilite(elevRefrOut)
+            visibiliteCode: determinerCodeVisibilite(elevRefrOut, meteo.cloudCoverPct)
         };
     });
 
     self.postMessage({
         type: 'RESULTS_COMPUTE',
         bodies: resultatsAstres,
-        geoidOndulationM: estNombreFini(geoidOndulationM) ? parseFloat(geoidOndulationM.toFixed(2)) : 0.0,
+        wmm: wmmResult,
+        geoidOndulationM: geoidOndulationM,
+        gumBudget: budgetGumGlobal,
         horsBornesEphem: alerteHorsBornes,
         metrics: {
-            gastDeg: estNombreFini(gastDeg) ? gastDeg : 0.0,
-            obliquiteDeg: estNombreFini(obliquiteDeg) ? obliquiteDeg : 0.0,
-            eqTempsMin: estNombreFini(eqTempsMin) ? eqTempsMin : 0.0,
-            longSolaireDeg: estNombreFini(sunTrueLong) ? sunTrueLong : 0.0
+            gastDeg: estNombreFini(gastDeg) ? gastDeg : null,
+            obliquiteDeg: estNombreFini(obliquiteDeg) ? obliquiteDeg : null,
+            eqTempsMin: estNombreFini(eqTempsMin) ? eqTempsMin : null,
+            longSolaireDeg: estNombreFini(sunTrueLong) ? sunTrueLong : null
         }
     });
 }
