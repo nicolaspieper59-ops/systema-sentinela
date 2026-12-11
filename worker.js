@@ -1,5 +1,5 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.81 - Zéro fiction + Offsets alignés + Budget GUM)
+ * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.82 - Signe WMM corrigé + DeltaT aligné + offsetAstroResult)
  */
 
 let jplMatrixData = null;
@@ -108,7 +108,14 @@ function lireDoubleFini(f64, baseDoubleIdx, offsetIdx, fallback = NaN) {
     return estNombreFini(val) ? val : fallback;
 }
 
-function lireDoubleOuNull(f64, outDoubleIdx, champDoubleIdx) {
+function lireDoubleOuNull(f64, outDoubleIdx, champDoubleIdx, champId = -1) {
+    if (champId >= 0 && typeof Module._offsetAstroResult === 'function') {
+        const relByte = Number(Module._offsetAstroResult(champId));
+        if (estNombreFini(relByte) && relByte >= 0) {
+            const valByte = f64[((outDoubleIdx << 3) + relByte) >> 3];
+            return estNombreFini(valByte) ? valByte : null;
+        }
+    }
     const val = f64[outDoubleIdx + champDoubleIdx];
     return estNombreFini(val) ? val : null;
 }
@@ -257,11 +264,11 @@ function calculerWMM2025Complet(latDeg, lonDeg, altMeters, timestampMs, coeffs) 
         const termSin = m * (g * sinMLam[m] - h * cosMLam[m]);
         const dTermSin = m * (dgnm * sinMLam[m] - dhnm * cosMLam[m]);
 
-        bxGc -= rp * termCos * dP[n][m];
+        bxGc += rp * termCos * dP[n][m];
         byGc += rp * termSin * P[n][m] / safeSinTheta;
         bzGc -= (n + 1) * rp * termCos * P[n][m];
 
-        dbxGc -= rp * dTermCos * dP[n][m];
+        dbxGc += rp * dTermCos * dP[n][m];
         dbyGc += rp * dTermSin * P[n][m] / safeSinTheta;
         dbzGc -= (n + 1) * rp * dTermCos * P[n][m];
     }
@@ -437,14 +444,13 @@ function traiterCalculsWasmStricts(rawParams) {
     const xpArcsec = estNombreFini(iersEopCourant.xp_arcsec) ? iersEopCourant.xp_arcsec : 0.0;
     const ypArcsec = estNombreFini(iersEopCourant.yp_arcsec) ? iersEopCourant.yp_arcsec : 0.0;
 
-    // Époque d'éphéméride en secondes TT
     const tEphemerideSec = timestampSec + deltaTSeconds;
     const tUt1Sec = timestampSec + ut1UtcSec;
 
     const metricsPtr = Module._malloc(4 * 8);
     let gastDeg, obliquiteDeg, sunTrueLong, eqTempsMin;
     try {
-        Module._calculerParametresSiderauxEtSolaires(tUt1Sec, coords.lon, deltaTSeconds - ut1UtcSec, metricsPtr);
+        Module._calculerParametresSiderauxEtSolaires(tUt1Sec, coords.lon, deltaTSeconds, metricsPtr);
         eqTempsMin = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 0, NaN);
         obliquiteDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 1, NaN);
         sunTrueLong = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 2, NaN);
@@ -454,8 +460,11 @@ function traiterCalculsWasmStricts(rawParams) {
     }
 
     let geoidOndulationM = null;
-    if (typeof Module._calculerOndulationGeoideEGM === 'function') {
-        const rawGeoid = Module._calculerOndulationGeoideEGM(coords.lat, coords.lon);
+    const egmFn = (typeof Module._calculerOndulationGeoideEGM === 'function')
+        ? Module._calculerOndulationGeoideEGM
+        : ((typeof Module._calculerOndulationGeoid === 'function') ? Module._calculerOndulationGeoid : null);
+    if (egmFn) {
+        const rawGeoid = egmFn(coords.lat, coords.lon);
         if (estNombreFini(rawGeoid)) geoidOndulationM = parseFloat(rawGeoid.toFixed(2));
     }
 
@@ -550,7 +559,6 @@ function traiterCalculsWasmStricts(rawParams) {
 
         i32[(baseOffset + 160) >> 2] = corpsType;
 
-        // Offsets exacts alignés avec AstroInputParams (168, 176, 184)
         f64[(baseOffset + 168) >> 3] = dSunAstroAu;
         f64[(baseOffset + 176) >> 3] = dSunEarthAu;
         f64[(baseOffset + 184) >> 3] = rAstreKm;
@@ -571,22 +579,22 @@ function traiterCalculsWasmStricts(rawParams) {
         const outDoubleIdx = (baseOffset + offsetOutput) >> 3;
         const budgetIdx = (baseOffset + offsetBudget) >> 3;
 
-        const azOut = lireDoubleOuNull(f64, outDoubleIdx, 0);
-        const elevGeomOut = lireDoubleOuNull(f64, outDoubleIdx, 1);
-        const elevRefrOut = lireDoubleOuNull(f64, outDoubleIdx, 2);
-        const raOut = lireDoubleOuNull(f64, outDoubleIdx, 3);
-        const decOut = lireDoubleOuNull(f64, outDoubleIdx, 4);
-        const distOut = lireDoubleOuNull(f64, outDoubleIdx, 5);
-        const leverOut = lireDoubleOuNull(f64, outDoubleIdx, 6);
-        const coucherOut = lireDoubleOuNull(f64, outDoubleIdx, 7);
-        const airMassOut = lireDoubleOuNull(f64, outDoubleIdx, 8);
-        const deltaTOut = lireDoubleOuNull(f64, outDoubleIdx, 10);
-        const ghaOut = lireDoubleOuNull(f64, outDoubleIdx, 11);
-        const jdeOut = lireDoubleOuNull(f64, outDoubleIdx, 12);
-        const crepOut = lireDoubleOuNull(f64, outDoubleIdx, 17);
-        const visDurOut = lireDoubleOuNull(f64, outDoubleIdx, 18);
-        const angDiamOut = lireDoubleOuNull(f64, outDoubleIdx, 19);
-        const radVelOut = lireDoubleOuNull(f64, outDoubleIdx, 22);
+        const azOut = lireDoubleOuNull(f64, outDoubleIdx, 0, 0);
+        const elevGeomOut = lireDoubleOuNull(f64, outDoubleIdx, 1, 1);
+        const elevRefrOut = lireDoubleOuNull(f64, outDoubleIdx, 2, 2);
+        const raOut = lireDoubleOuNull(f64, outDoubleIdx, 3, 3);
+        const decOut = lireDoubleOuNull(f64, outDoubleIdx, 4, 4);
+        const distOut = lireDoubleOuNull(f64, outDoubleIdx, 5, 5);
+        const leverOut = lireDoubleOuNull(f64, outDoubleIdx, 6, 6);
+        const coucherOut = lireDoubleOuNull(f64, outDoubleIdx, 7, 7);
+        const airMassOut = lireDoubleOuNull(f64, outDoubleIdx, 8, 8);
+        const deltaTOut = lireDoubleOuNull(f64, outDoubleIdx, 10, 10);
+        const ghaOut = lireDoubleOuNull(f64, outDoubleIdx, 11, 11);
+        const jdeOut = lireDoubleOuNull(f64, outDoubleIdx, 12, 12);
+        const crepOut = lireDoubleOuNull(f64, outDoubleIdx, 17, 17);
+        const visDurOut = lireDoubleOuNull(f64, outDoubleIdx, 18, 18);
+        const angDiamOut = lireDoubleOuNull(f64, outDoubleIdx, 19, 19);
+        const radVelOut = lireDoubleOuNull(f64, outDoubleIdx, 22, 22);
 
         const gumAstre = {
             rayleighLimitArcsec: lireDoubleOuNull(f64, budgetIdx, 0),
@@ -640,4 +648,5 @@ function traiterCalculsWasmStricts(rawParams) {
             longSolaireDeg: estNombreFini(sunTrueLong) ? sunTrueLong : null
         }
     });
-}
+            }
+            
