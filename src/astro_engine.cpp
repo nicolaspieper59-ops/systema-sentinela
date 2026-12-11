@@ -1,3 +1,4 @@
+
 #include <emscripten/emscripten.h>
 #include <cmath>
 #include <cstdlib>
@@ -124,6 +125,44 @@ EMSCRIPTEN_KEEPALIVE
 size_t offsetGumUncertaintyBudget() { return offsetof(PersistentComputationContext, budget); }
 
 EMSCRIPTEN_KEEPALIVE
+int offsetAstroResult(int champId) {
+    switch (champId) {
+        case 0:  return static_cast<int>(offsetof(AstroResult, azim));
+        case 1:  return static_cast<int>(offsetof(AstroResult, elevGeom));
+        case 2:  return static_cast<int>(offsetof(AstroResult, elevRefractee));
+        case 3:  return static_cast<int>(offsetof(AstroResult, raDeg));
+        case 4:  return static_cast<int>(offsetof(AstroResult, decDeg));
+        case 5:  return static_cast<int>(offsetof(AstroResult, distUA));
+        case 6:  return static_cast<int>(offsetof(AstroResult, leverUT));
+        case 7:  return static_cast<int>(offsetof(AstroResult, coucherUT));
+        case 8:  return static_cast<int>(offsetof(AstroResult, airMass));
+        case 9:  return static_cast<int>(offsetof(AstroResult, irradiance));
+        case 10: return static_cast<int>(offsetof(AstroResult, deltaT));
+        case 11: return static_cast<int>(offsetof(AstroResult, ghaDeg));
+        case 12: return static_cast<int>(offsetof(AstroResult, jde));
+        case 13: return static_cast<int>(offsetof(AstroResult, magnitudeApparente));
+        case 14: return static_cast<int>(offsetof(AstroResult, shadowLength));
+        case 15: return static_cast<int>(offsetof(AstroResult, moonPhasePct));
+        case 16: return static_cast<int>(offsetof(AstroResult, astreAgeDays));
+        case 17: return static_cast<int>(offsetof(AstroResult, crepusculeUT));
+        case 18: return static_cast<int>(offsetof(AstroResult, dureeVisibiliteHeures));
+        case 19: return static_cast<int>(offsetof(AstroResult, angularDiamArcsec));
+        case 20: return static_cast<int>(offsetof(AstroResult, surfaceBrightness));
+        case 21: return static_cast<int>(offsetof(AstroResult, illuminatedFraction));
+        case 22: return static_cast<int>(offsetof(AstroResult, radialVelocityKmS));
+        case 23: return static_cast<int>(offsetof(AstroResult, occultationPct));
+        case 24: return static_cast<int>(offsetof(AstroResult, skyGlowMagArcsec2));
+        case 25: return static_cast<int>(offsetof(AstroResult, astreMeanTimeHours));
+        case 26: return static_cast<int>(offsetof(AstroResult, astreTrueTimeHours));
+        case 27: return static_cast<int>(offsetof(AstroResult, astreEqTempsMin));
+        case 28: return static_cast<int>(offsetof(AstroResult, visibiliteCode));
+        case 29: return static_cast<int>(offsetof(AstroResult, occultationCode));
+        case 30: return static_cast<int>(offsetof(AstroResult, glowTypeCode));
+        default: return -1;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
 void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr, int count) {
     g_egm_coeffs.clear();
     if (!n_arr || !m_arr || !c_arr || !s_arr || count <= 0) {
@@ -139,7 +178,6 @@ void chargerCoefficientsEGM(int* n_arr, int* m_arr, double* c_arr, double* s_arr
 
 EMSCRIPTEN_KEEPALIVE
 double calculerOndulationGeoideEGM(double latDeg, double lonDeg) {
-    // Zéro fiction : sans table .gfc chargée, retourne NAN plutôt qu'un faux géoïde
     if (!std::isfinite(latDeg) || !std::isfinite(lonDeg) || !g_egm_loaded || g_egm_coeffs.empty()) {
         return NAN;
     }
@@ -155,6 +193,11 @@ double calculerOndulationGeoideEGM(double latDeg, double lonDeg) {
         somme += leg * (c.cbar * std::cos(c.m * lam) + c.sbar * std::sin(c.m * lam));
     }
     return RAYON_TERRE_KM * 1000.0 * somme;
+}
+
+EMSCRIPTEN_KEEPALIVE
+double calculerOndulationGeoid(double latDeg, double lonDeg) {
+    return calculerOndulationGeoideEGM(latDeg, lonDeg);
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -298,7 +341,7 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
 
     double sunDistKm = std::hypot(params->sunX_km, std::hypot(params->sunY_km, params->sunZ_km));
     if (params->corpsType != 1 && sunDistKm > 1e3) {
-        double pDir[3], sDir[3], eVec[3], pDefl[3];
+        double pDir[3], sDir[3], eVec[3];
         iauPn(pnat, &distAU, pDir);
         double sunDistAU = sunDistKm / UA_EN_KM;
         double sVec[3] = { params->sunX_km / UA_EN_KM, params->sunY_km / UA_EN_KM, params->sunZ_km / UA_EN_KM };
@@ -327,7 +370,6 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     double yObsKm = (N + hKm) * cosPhi * sinLst;
     double zObsKm = (N * (1.0 - e2) + hKm) * sinPhi;
 
-    // Application du mouvement polaire (xpSec, ypSec) via SOFA iauPom00
     double xpRad = (std::isfinite(params->xpSec) ? params->xpSec : 0.0) * (DEG2RAD / 3600.0);
     double ypRad = (std::isfinite(params->ypSec) ? params->ypSec : 0.0) * (DEG2RAD / 3600.0);
     double jdTt = 2440587.5 + (params->timestampSec + (std::isfinite(params->deltaTSeconds) ? params->deltaTSeconds : 69.184)) / 86400.0;
