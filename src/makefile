@@ -2,21 +2,39 @@
 
 CC = emcc
 CXX = em++
-CFLAGS = -O3 -std=c++17 -I lib/sofa/src -I src/
+CFLAGS_C = -O3 -I lib/sofa/src -I src/
+CXXFLAGS = -O3 -std=c++17 -I lib/sofa/src -I src/
 TARGET = ../wasm_astronomie.js
 
-# Fichiers sources SOFA C et Wrapper C++
 SRCS_C = $(wildcard lib/sofa/src/*.c)
+OBJS_C = $(SRCS_C:.c=.o)
 SRCS_CPP = src/astro_engine.cpp
 
-# CORRECTION : Ajout des fonctions géoïde et occultations manquantes
-EXPORTS = "['_calculerParametresSiderauxEtSolaires','_calculerDepuisECEF','_evaluerOccultationsEtEclipses','_calculerOndulationGeoideEGM','_normaliserDegres','_malloc','_free']"
+EXPORTS = "[\
+'_creerContextePersistant',\
+'_detruireContextePersistant',\
+'_executerCalculOptime',\
+'_calculerParametresSiderauxEtSolaires',\
+'_chargerCoefficientsEGM',\
+'_calculerOndulationGeoideEGM',\
+'_calculerOndulationGeoid',\
+'_tailleAstroInputParams',\
+'_tailleAstroResult',\
+'_offsetGumUncertaintyBudget',\
+'_offsetAstroResult',\
+'_malloc',\
+'_free'\
+]"
+
 EXTRA_METHODS = "['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']"
 
 all: $(TARGET)
 
-$(TARGET): $(SRCS_CPP) $(SRCS_C)
-	$(CXX) $(CFLAGS) $(SRCS_CPP) $(SRCS_C) \
+lib/sofa/src/%.o: lib/sofa/src/%.c
+	$(CC) $(CFLAGS_C) -c $< -o $@
+
+$(TARGET): $(SRCS_CPP) $(OBJS_C)
+	$(CXX) $(CXXFLAGS) $(SRCS_CPP) $(OBJS_C) \
 		-s WASM=1 \
 		-s FORCE_FILESYSTEM=1 \
 		-s ALLOW_MEMORY_GROWTH=1 \
@@ -26,4 +44,4 @@ $(TARGET): $(SRCS_CPP) $(SRCS_C)
 		-o $(TARGET)
 
 clean:
-	rm -f $(TARGET) ../wasm_astronomie.wasm
+	rm -f $(TARGET) ../wasm_astronomie.wasm $(OBJS_C)
