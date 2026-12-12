@@ -1,213 +1,286 @@
 #!/usr/bin/env python3
+"""
+SYSTEMA SENTINELA — MOTEUR MULTIPHYSIQUE DYNAMIQUE (GÉNÉRATEUR TCHEBYCHEV TT)
+Calcule les polynômes de Tchebychev (degré 16) sur l'échelle TT à partir de Skyfield / JPL BSP,
+contrôle la précision angulaire et cinématique de tous les segments, et produit flux_live.json.
+"""
 
 import argparse
 import datetime
 import json
 import os
 import sys
-import urllib.request
 import numpy as np
 
 try:
     from skyfield.api import load
 except ImportError:
-    print("[FATAL] Skyfield introuvable (`pip install skyfield numpy`).", file=sys.stderr)
+    print("[FATAL] Skyfield est requis (`pip install skyfield numpy`).", file=sys.stderr)
     sys.exit(1)
 
-CORPS_MAP = {
-    "SOLEIL": ["sun", 10],
-    "LUNE": ["moon", 301],
-    "TERRE": [399, "earth"],
-    "MERCURE": ["mercury barycenter", "mercury", 1],
-    "VENUS": ["venus barycenter", "venus", 2],
-    "MARS": ["mars barycenter", "mars", 4],
-    "JUPITER": ["jupiter barycenter", 5],
-    "SATURNE": ["saturn barycenter", 6],
-    "URANUS": ["uranus barycenter", 7],
-    "NEPTUNE": ["neptune barycenter", 8],
-}
+DEGRE_TCHEBYCHEV = 16
+SEUIL_FIT_ARCSEC = 0.05
+SEUIL_FIT_VEL_KMS = 1e-4
 
-PAS_HEURES_MAP = {
-    "SOLEIL": 1.0 / 60.0,
-    "LUNE": 1.0 / 60.0,
-    "TERRE": 0.5,
-    "MERCURE": 0.5,
-    "VENUS": 0.5,
-    "MARS": 0.5,
-    "JUPITER": 0.5,
-    "SATURNE": 0.5,
-    "URANUS": 1.0,
-    "NEPTUNE": 1.0,
+CORPS_MAP = {
+    "soleil": ["sun", 10],
+    "lune": ["moon", 301],
+    "terre": ["earth", 399],
+    "mercure": ["mercury barycenter", "mercury", 1],
+    "venus": ["venus barycenter", "venus", 2],
+    "mars": ["mars barycenter", "mars", 4],
+    "jupiter": ["jupiter barycenter", 5],
+    "saturne": ["saturn barycenter", 6],
+    "uranus": ["uranus barycenter", 7],
+    "neptune": ["neptune barycenter", 8],
 }
 
 RAYONS_EQUATORIAUX_KM = {
-    "SOLEIL": 696340.0,
-    "LUNE": 1737.4,
-    "TERRE": 6378.137,
-    "MERCURE": 2439.7,
-    "VENUS": 6051.8,
-    "MARS": 3396.2,
-    "JUPITER": 71492.0,
-    "SATURNE": 60268.0,
-    "URANUS": 25559.0,
-    "NEPTUNE": 24764.0,
+    "soleil": 696340.0,
+    "lune": 1737.4,
+    "mercure": 2439.7,
+    "venus": 6051.8,
+    "terre": 6378.137,
+    "mars": 3396.2,
+    "jupiter": 71492.0,
+    "saturne": 60268.0,
+    "uranus": 25559.0,
+    "neptune": 24764.0,
 }
 
-DEGRE_TCHEBYCHEV = 16
+PAS_HEURES_MAP = {
+    "soleil": 1.0 / 60.0,
+    "lune": 1.0 / 60.0,
+    "terre": 0.5,
+    "mercure": 0.5,
+    "venus": 0.5,
+    "mars": 0.5,
+    "jupiter": 0.5,
+    "saturne": 0.5,
+    "uranus": 1.0,
+    "neptune": 1.0,
+}
 
 
-def extraire_donnees_iers_finals(fichier_path="finals2000A.all"):
-    url_iers = "https://datacenter.iers.org/data/latest/finals2000A.all"
-    if not os.path.exists(fichier_path):
-        try:
-            req = urllib.request.Request(url_iers, headers={"User-Agent": "SystemaSentinela/1.0"})
-            with urllib.request.urlopen(req, timeout=10) as response, open(fichier_path, "wb") as out_file:
-                out_file.write(response.read())
-        except Exception:
-            pass
+def obtenir_astre_skyfield(eph, alias_list):
+    for alias in alias_list:
+        if alias in eph:
+            return eph[alias]
+    raise KeyError(f"Aucun alias trouvé dans le noyau BSP : {alias_list}")
 
-    if not os.path.exists(fichier_path):
-        return {"xp_arcsec": None, "yp_arcsec": None, "ut1_utc_sec": None, "source": None}
 
-    xp, yp, ut1_utc = None, None, None
-    try:
-        with open(fichier_path, "r", encoding="utf-8") as f:
-            lines = [line.strip() for line in f if line.strip()]
-            for line in reversed(lines):
-                if len(line) >= 68:
-                    raw_xp = line[18:27].strip()
-                    raw_yp = line[37:46].strip()
-                    raw_ut1 = line[58:68].strip()
-                    val_xp = float(raw_xp) if raw_xp else None
-                    val_yp = float(raw_yp) if raw_yp else None
-                    val_ut1 = float(raw_ut1) if raw_ut1 else None
-                    if val_ut1 is not None or val_xp is not None or val_yp is not None:
-                        xp, yp, ut1_utc = val_xp, val_yp, val_ut1
-                        break
-    except Exception:
-        return {"xp_arcsec": None, "yp_arcsec": None, "ut1_utc_sec": None, "source": None}
-
-    disponible = any(v is not None for v in (xp, yp, ut1_utc))
-    return {
-        "xp_arcsec": xp,
-        "yp_arcsec": yp,
-        "ut1_utc_sec": ut1_utc,
-        "source": fichier_path if disponible else None,
+def extraire_donnees_iers_finals(chemin_finals="finals2000A.all"):
+    """Lit la dernière ligne non vide d'un fichier IERS finals2000A si présent."""
+    eop = {
+        "source": "defaut_statique",
+        "xp_arcsec": 0.0,
+        "yp_arcsec": 0.0,
+        "ut1_utc_sec": 0.0,
     }
+    if not chemin_finals or not os.path.exists(chemin_finals):
+        return eop
+
+    try:
+        derniere_ligne = ""
+        with open(chemin_finals, "r", encoding="utf-8", errors="ignore") as f:
+            for ligne in f:
+                if ligne.strip():
+                    derniere_ligne = ligne.rstrip("\r\n")
+        if len(derniere_ligne) >= 68:
+            xp_str = derniere_ligne[18:27].strip()
+            yp_str = derniere_ligne[37:46].strip()
+            dut1_str = derniere_ligne[58:68].strip()
+            if xp_str:
+                eop["xp_arcsec"] = float(xp_str)
+            if yp_str:
+                eop["yp_arcsec"] = float(yp_str)
+            if dut1_str:
+                eop["ut1_utc_sec"] = float(dut1_str)
+            eop["source"] = os.path.basename(chemin_finals)
+    except Exception as exc:
+        print(f"[AVERTISSEMENT] Lecture EOP ignorée ({chemin_finals}) : {exc}", file=sys.stderr)
+
+    return eop
 
 
-def obtenir_astre(eph, noms):
-    for nom in noms:
-        if nom in eph:
-            return eph[nom]
-    raise KeyError(f"Astre non trouvé : {noms}")
+def fitter_polynome_tchebychev(t_nodes_sec, valeurs_1d, deg=DEGRE_TCHEBYCHEV):
+    t0 = float(t_nodes_sec[0])
+    t1 = float(t_nodes_sec[-1])
+    if t1 <= t0:
+        raise ValueError("Fenêtre temporelle Tchebychev invalide (t1 <= t0).")
+    # Nœuds de Chebyshev-Gauss-Lobatto normalisés sur [-1, 1]
+    k = np.arange(deg + 1, dtype=np.float64)
+    u_nodes = -np.cos(np.pi * k / deg)
+    t_eval_sec = 0.5 * (t1 - t0) * u_nodes + 0.5 * (t1 + t0)
+    val_interp = np.interp(t_eval_sec, t_nodes_sec, valeurs_1d)
+    coeffs = np.polynomial.chebyshev.chebfit(u_nodes, val_interp, deg)
+    return [float(c) for c in coeffs]
 
 
-def controler_erreur_chebyshev_arcsec(ts, earth, astre, curr_t, next_t, cx, cy, cz):
-    mid_u = np.linspace(-0.95, 0.95, 9)
-    t_mid = 0.5 * (next_t - curr_t) * mid_u + 0.5 * (next_t + curr_t)
-    times_mid = ts.tt_jd((t_mid / 86400.0) + 2440587.5)
-    ref_pos = earth.at(times_mid).observe(astre).position.km
-
-    fit_pos = np.vstack([
-        np.polynomial.chebyshev.chebval(mid_u, cx),
-        np.polynomial.chebyshev.chebval(mid_u, cy),
-        np.polynomial.chebyshev.chebval(mid_u, cz),
+def evaluer_segment_tchebychev(seg, t_sec_array):
+    t0 = float(seg["t_start"])
+    t1 = float(seg["t_end"])
+    u = np.clip((2.0 * t_sec_array - (t0 + t1)) / (t1 - t0), -1.0, 1.0)
+    pos_km = np.vstack([
+        np.polynomial.chebyshev.chebval(u, seg["cx"]),
+        np.polynomial.chebyshev.chebval(u, seg["cy"]),
+        np.polynomial.chebyshev.chebval(u, seg["cz"]),
     ])
-
-    n1 = np.linalg.norm(fit_pos, axis=0)
-    n2 = np.linalg.norm(ref_pos, axis=0)
-    mask = (n1 > 0.0) & (n2 > 0.0)
-    if not np.any(mask):
-        return None
-    cos_ang = np.clip(np.sum(fit_pos[:, mask] * ref_pos[:, mask], axis=0) / (n1[mask] * n2[mask]), -1.0, 1.0)
-    return float(np.max(np.degrees(np.arccos(cos_ang)) * 3600.0))
+    vel_kms = np.vstack([
+        np.polynomial.chebyshev.chebval(u, seg["cvx"]),
+        np.polynomial.chebyshev.chebval(u, seg["cvy"]),
+        np.polynomial.chebyshev.chebval(u, seg["cvz"]),
+    ])
+    return pos_km, vel_kms
 
 
-def generer_ephemerides(lat, lon, alt, nb_jours, bsp_path, fichier_sortie):
-    if not os.path.exists(bsp_path):
-        raise FileNotFoundError(f"BSP introuvable : {bsp_path}")
+def controler_erreur_chebyshev_segment(seg, earth, astre, ts, nb_controle=25):
+    t0 = float(seg["t_start"])
+    t1 = float(seg["t_end"])
+    t_samples_sec = np.linspace(t0, t1, nb_controle)
+    pos_fit_km, vel_fit_kms = evaluer_segment_tchebychev(seg, t_samples_sec)
+
+    times_tt = ts.tt_jd((t_samples_sec / 86400.0) + 2440587.5)
+    obs = earth.at(times_tt).observe(astre)
+    pos_ref_km = obs.position.km
+    vel_ref_kms = obs.velocity.km_per_s
+
+    n_fit = np.linalg.norm(pos_fit_km, axis=0)
+    n_ref = np.linalg.norm(pos_ref_km, axis=0)
+    denom = np.maximum(n_fit * n_ref, 1e-12)
+    cos_ang = np.clip(np.sum(pos_fit_km * pos_ref_km, axis=0) / denom, -1.0, 1.0)
+    err_pos_arcsec = float(np.max(np.degrees(np.arccos(cos_ang)) * 3600.0))
+    err_vel_kms = float(np.max(np.linalg.norm(vel_fit_kms - vel_ref_kms, axis=0)))
+    return err_pos_arcsec, err_vel_kms
+
+
+def generer_segments_corps(nom_corps, eph, earth, ts, t_start_tt_unix, t_end_tt_unix):
+    pas_h = PAS_HEURES_MAP.get(nom_corps, 0.5)
+    pas_sec = pas_h * 3600.0
+    rayon_km = RAYONS_EQUATORIAUX_KM.get(nom_corps, 0.0)
+    astre = obtenir_astre_skyfield(eph, CORPS_MAP[nom_corps])
+
+    segments = []
+    max_err_pos_arcsec = 0.0
+    max_err_vel_kms = 0.0
+
+    cur_t = float(t_start_tt_unix)
+    while cur_t < float(t_end_tt_unix) - 1e-9:
+        nxt_t = min(cur_t + pas_sec, float(t_end_tt_unix))
+        n_nodes = max(DEGRE_TCHEBYCHEV + 1, 33)
+        t_nodes_sec = np.linspace(cur_t, nxt_t, n_nodes)
+        times_nodes = ts.tt_jd((t_nodes_sec / 86400.0) + 2440587.5)
+
+        obs = earth.at(times_nodes).observe(astre)
+        pos_km = obs.position.km
+        vel_kms = obs.velocity.km_per_s
+
+        seg = {
+            "t_start": float(cur_t),
+            "t_end": float(nxt_t),
+            "rayon_km": float(rayon_km),
+            "cx": fitter_polynome_tchebychev(t_nodes_sec, pos_km[0]),
+            "cy": fitter_polynome_tchebychev(t_nodes_sec, pos_km[1]),
+            "cz": fitter_polynome_tchebychev(t_nodes_sec, pos_km[2]),
+            "cvx": fitter_polynome_tchebychev(t_nodes_sec, vel_kms[0]),
+            "cvy": fitter_polynome_tchebychev(t_nodes_sec, vel_kms[1]),
+            "cvz": fitter_polynome_tchebychev(t_nodes_sec, vel_kms[2]),
+        }
+
+        err_pos, err_vel = controler_erreur_chebyshev_segment(seg, earth, astre, ts)
+        max_err_pos_arcsec = max(max_err_pos_arcsec, err_pos)
+        max_err_vel_kms = max(max_err_vel_kms, err_vel)
+
+        segments.append(seg)
+        cur_t = nxt_t
+
+    return segments, max_err_pos_arcsec, max_err_vel_kms
+
+
+def executer_generation(
+    bsp_path="de440s.bsp",
+    output_json="flux_live.json",
+    jours=7.0,
+    lat=43.284356,
+    lon=5.358507,
+    alt=49.81,
+    finals_path="finals2000A.all",
+):
     ts = load.timescale()
     eph = load(bsp_path)
-    earth = obtenir_astre(eph, [399, "earth"])
+    earth = eph["earth"]
 
-    now_utc = datetime.datetime.now(datetime.timezone.utc)
-    midnight_utc = datetime.datetime(now_utc.year, now_utc.month, now_utc.day, tzinfo=datetime.timezone.utc)
-    t_skyfield_start = ts.from_datetime(midnight_utc)
-    t_start_tt_unix = (t_skyfield_start.tt - 2440587.5) * 86400.0
-    t_end_tt_unix = t_start_tt_unix + (nb_jours * 86400.0)
+    maintenant_utc = datetime.datetime.now(datetime.timezone.utc)
+    t_now = ts.from_datetime(maintenant_utc)
+    t_start_tt_unix = float((t_now.tt - 2440587.5) * 86400.0)
+    t_end_tt_unix = float(t_start_tt_unix + jours * 86400.0)
 
-    data_output = {}
-    max_fit_errors = {}
+    eop = extraire_donnees_iers_finals(finals_path)
+    data_bloc = {}
+    pire_pos_arcsec = 0.0
+    pire_vel_kms = 0.0
 
-    for nom_corps, cibles in CORPS_MAP.items():
-        astre = obtenir_astre(eph, cibles)
-        pas_sec = PAS_HEURES_MAP.get(nom_corps, 1.0) * 3600.0
-        segments = []
-        max_err_corps = 0.0
-        curr_t = t_start_tt_unix
+    for nom_corps in CORPS_MAP:
+        segs, err_pos, err_vel = generer_segments_corps(
+            nom_corps, eph, earth, ts, t_start_tt_unix, t_end_tt_unix
+        )
+        data_bloc[nom_corps] = segs
+        pire_pos_arcsec = max(pire_pos_arcsec, err_pos)
+        pire_vel_kms = max(pire_vel_kms, err_vel)
+        print(
+            f"[CORPS] {nom_corps:<8} | {len(segs):>4} segs | "
+            f"err_pos={err_pos:.5f}\" | err_vel={err_vel:.2e} km/s"
+        )
 
-        while curr_t < t_end_tt_unix:
-            next_t = min(curr_t + pas_sec, t_end_tt_unix)
-            nodes_std = np.cos(np.pi * np.arange(DEGRE_TCHEBYCHEV + 1) / DEGRE_TCHEBYCHEV)
-            t_tt_nodes = 0.5 * (next_t - curr_t) * nodes_std + 0.5 * (next_t + curr_t)
-            times_nodes = ts.tt_jd((t_tt_nodes / 86400.0) + 2440587.5)
-
-            obs = earth.at(times_nodes).observe(astre)
-            pos_km = obs.position.km
-            vel_kms = obs.velocity.km_per_s
-
-            cx = [float(v) for v in np.polynomial.chebyshev.chebfit(nodes_std, pos_km[0], DEGRE_TCHEBYCHEV)]
-            cy = [float(v) for v in np.polynomial.chebyshev.chebfit(nodes_std, pos_km[1], DEGRE_TCHEBYCHEV)]
-            cz = [float(v) for v in np.polynomial.chebyshev.chebfit(nodes_std, pos_km[2], DEGRE_TCHEBYCHEV)]
-
-            if len(segments) == 0:
-                err_seg = controler_erreur_chebyshev_arcsec(ts, earth, astre, curr_t, next_t, cx, cy, cz)
-                if err_seg is not None:
-                    max_err_corps = max(max_err_corps, err_seg)
-
-            segments.append({
-                "t_start": float(curr_t),
-                "t_end": float(next_t),
-                "cx": cx,
-                "cy": cy,
-                "cz": cz,
-                "cvx": [float(v) for v in np.polynomial.chebyshev.chebfit(nodes_std, vel_kms[0], DEGRE_TCHEBYCHEV)],
-                "cvy": [float(v) for v in np.polynomial.chebyshev.chebfit(nodes_std, vel_kms[1], DEGRE_TCHEBYCHEV)],
-                "cvz": [float(v) for v in np.polynomial.chebyshev.chebfit(nodes_std, vel_kms[2], DEGRE_TCHEBYCHEV)],
-                "rayon_km": float(RAYONS_EQUATORIAUX_KM.get(nom_corps, 0.0)),
-            })
-            curr_t = next_t
-
-        data_output[nom_corps] = segments
-        max_fit_errors[nom_corps] = round(max_err_corps, 6)
-
-    resultat_global = {
+    payload = {
         "ALMANACH": {
-            "generateur": "Systema Sentinela Sub-Arcsec Engine (Geocentric 399 Fixed, Zero-Fiction)",
+            "genere_utc": maintenant_utc.isoformat(),
             "echelle_temps_segments": "TT",
-            "station_reference": {"lat_deg": float(lat), "lon_deg": float(lon), "alt_m": float(alt)},
-            "controle_fit_max_arcsec": max_fit_errors,
-            "iers_eop": extraire_donnees_iers_finals(),
+            "degre_tchebychev": DEGRE_TCHEBYCHEV,
+            "station_reference": {"lat": lat, "lon": lon, "alt": alt},
+            "controle_fit_max_arcsec": pire_pos_arcsec,
+            "controle_fit_max_vel_kms": pire_vel_kms,
+            "iers_eop": eop,
         },
-        "DATA": data_output,
+        "DATA": data_bloc,
     }
-    with open(fichier_sortie, "w", encoding="utf-8") as f:
-        json.dump(resultat_global, f, separators=(",", ":"), ensure_ascii=False)
+
+    with open(output_json, "w", encoding="utf-8") as f:
+        json.dump(payload, f, separators=(",", ":"))
+
+    print(
+        f"[SUCCÈS] {output_json} généré | pire_pos={pire_pos_arcsec:.5f}\" | "
+        f"pire_vel={pire_vel_kms:.2e} km/s"
+    )
+    if pire_pos_arcsec > SEUIL_FIT_ARCSEC or pire_vel_kms > SEUIL_FIT_VEL_KMS:
+        print(
+            f"[ALERTE] Seuil Tchebychev dépassé (cible <= {SEUIL_FIT_ARCSEC}\" et "
+            f"<= {SEUIL_FIT_VEL_KMS:.1e} km/s).",
+            file=sys.stderr,
+        )
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("lat", type=float)
-    parser.add_argument("lon", type=float)
-    parser.add_argument("alt", type=float)
-    parser.add_argument("--days", type=int, default=7)
-    parser.add_argument("--bsp", type=str, default="de440s.bsp")
-    parser.add_argument("--out", type=str, default="flux_live.json")
+    parser = argparse.ArgumentParser(description="Générateur Tchebychev TT Systema Sentinela")
+    parser.add_argument("--bsp", type=str, default="de440s.bsp", help="Noyau JPL BSP")
+    parser.add_argument("--out", type=str, default="flux_live.json", help="Fichier JSON de sortie")
+    parser.add_argument("--jours", type=float, default=7.0, help="Durée de la fenêtre en jours")
+    parser.add_argument("--lat", type=float, default=43.284356, help="Latitude de référence")
+    parser.add_argument("--lon", type=float, default=5.358507, help="Longitude de référence")
+    parser.add_argument("--alt", type=float, default=49.81, help="Altitude de référence (m)")
+    parser.add_argument("--finals", type=str, default="finals2000A.all", help="Fichier IERS finals2000A")
     args = parser.parse_args()
-    generer_ephemerides(args.lat, args.lon, args.alt, args.days, args.bsp, args.out)
+
+    executer_generation(
+        bsp_path=args.bsp,
+        output_json=args.out,
+        jours=args.jours,
+        lat=args.lat,
+        lon=args.lon,
+        alt=args.alt,
+        finals_path=args.finals,
+    )
 
 
 if __name__ == "__main__":
     main()
-                
