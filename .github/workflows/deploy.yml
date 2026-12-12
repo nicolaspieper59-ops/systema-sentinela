@@ -2,21 +2,22 @@ name: Pipeline Ephemerides DE440s & Wasm Build (SOFA IAU Integrated)
 
 on:
   schedule:
-    - cron: '0 2 * * *'  # Exécution quotidienne à 02:00 UTC
+    - cron: '0 2 * * *'
   push:
     branches: [ main ]
     paths:
       - 'src/**'
       - '*.js'
       - '*.html'
+      - '*.cpp'
       - 'dynamic_multiphysics_engine.py'
       - '.github/workflows/**'
-      - 'flux_live.json' # 👈
-  workflow_dispatch:     # Déclenchement manuel instantané possible
+      - 'flux_live.json'
+  workflow_dispatch:
 
 permissions:
-  contents: write        # Indispensable pour autoriser le commit automatique du flux
-  pull-requests: write   # Indispensable pour autoriser la création de la Pull Request
+  contents: write
+  pull-requests: write
   pages: write
   id-token: write
 
@@ -25,32 +26,32 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: 📥 Cloner le dépôt
+      - name: Cloner le depot
         uses: actions/checkout@v4
 
-      - name: 🐍 Configurer Python 3.11
+      - name: Configurer Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: 📦 Installer les dépendances Python
+      - name: Installer les dependances Python
         run: |
           python -m pip install --upgrade pip
-          pip install spiceypy numpy skyfield scipy requests
+          pip install numpy skyfield
 
-      - name: ⚙️ Configurer Emscripten SDK
+      - name: Configurer Emscripten SDK
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: 3.1.64
           actions-cache-folder: 'emsdk-cache'
 
-      - name: 🛰️ Cache du noyau DE440s
+      - name: Cache du noyau DE440s
         uses: actions/cache@v4
         with:
           path: de440s.bsp
           key: de440s-bsp-kernel-v1
 
-      - name: 📥 Téléchargement & Vérification des données
+      - name: Telechargement et verification des donnees
         run: |
           if [ ! -f "de440s.bsp" ] || [ $(wc -c < de440s.bsp) -lt 10000000 ]; then
             curl -fsSL --connect-timeout 20 --retry 3 -o de440s.bsp https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp || \
@@ -60,37 +61,68 @@ jobs:
           if [ -f "src/WMM2025.COF" ]; then
             cp -f src/WMM2025.COF ./WMM2025.COF
           elif [ ! -f "WMM2025.COF" ] || [ $(wc -c < WMM2025.COF) -lt 1000 ]; then
-            curl -fsSL --connect-timeout 20 --retry 3 -o WMM2025.COF https://www.ngdc.noaa.gov/geomag/WMM/data/WMM2025/WMM2025.COF
+            curl -fsSL --connect-timeout 20 --retry 3 -o WMM2025.COF https://www.ngdc.noaa.gov/geomag/WMM/data/WMM2025/WMM2025.COF || true
           fi
 
           curl -fsSL --connect-timeout 20 --retry 3 -o finals2000A.all https://datacenter.iers.org/data/latestVersion/finals2000A.all || true
 
-      - name: 🌍 Exécution de l'extracteur multiphysique Python (Fenêtre optimisée 30 jours)
+      - name: Execution de l'extracteur multiphysique Python
         run: |
-          python dynamic_multiphysics_engine.py "43.284356" "5.358507" "49.81" --days 30 --out flux_live.json
+          python dynamic_multiphysics_engine.py 43.284356 5.358507 49.81 --days 7 --out flux_live.json
 
-      - name: 📂 Préparation de la bibliothèque SOFA C / ERFA
+      - name: Preparation de la bibliotheque SOFA C / ERFA
         run: |
           mkdir -p lib/sofa/src
-          find . -name "*.zip" -exec unzip -o {} -d lib/sofa/src/ \; || true
+          find . -maxdepth 3 -name "*.zip" -exec unzip -o {} -d lib/sofa/src/ \; || true
           SOFA_HEADER=$(find . -maxdepth 5 \( -name "sofa.h" -o -name "erfa.h" \) | head -n 1)
 
           if [ -n "$SOFA_HEADER" ]; then
             SOFA_DIR=$(dirname "$SOFA_HEADER")
             cp -r "$SOFA_DIR"/* lib/sofa/src/ 2>/dev/null || true
           else
-            curl -fsSL -o erfa.tar.gz https://github.com/astropy/erfa/archive/refs/tags/v2.0.1.1.tar.gz
+            curl -fsSL -o erfa.tar.gz https://github.com/liberfa/erfa/archive/refs/tags/v2.0.1.1.tar.gz
             tar -xzf erfa.tar.gz -C lib/sofa/
             cp -r lib/sofa/erfa-*/src/* lib/sofa/src/ 2>/dev/null || true
           fi
 
-          if [ -f "lib/sofa/src/erfa.h" ] && [ ! -f "lib/sofa/src/sofa.h" ]; then
-            echo '#include "erfa.h"' > lib/sofa/src/sofa.h
+          if [ -f "lib/sofa/src/erfa.h" ]; then
+            cat << 'EOF' > lib/sofa/src/sofa.h
+          #ifndef SOFA_ERFA_SHIM_H
+          #define SOFA_ERFA_SHIM_H
+          #include "erfa.h"
+          #define iauObl06   eraObl06
+          #define iauGmst06  eraGmst06
+          #define iauEe06a   eraEe06a
+          #define iauGst06a  eraGst06a
+          #define iauPnm06a  eraPnm06a
+          #define iauFw2m    eraFw2m
+          #define iauSp00    eraSp00
+          #define iauPom00   eraPom00
+          #define iauPn      eraPn
+          #define iauRxp     eraRxp
+          #define iauTrxp    eraTrxp
+          #define iauC2s     eraC2s
+          #define iauHd2ae   eraHd2ae
+          #define iauAnp     eraAnp
+          #define iauAnpm    eraAnpm
+          #define iauAb      eraAb
+          #define iauRefco   eraRefco
+          #define iauC2t06a  eraC2t06a
+          #define iauC2i06a  eraC2i06a
+          #define iauEo06a   eraEo06a
+          #define iauEra00   eraEra00
+          #define iauLd      eraLd
+          #endif
+          EOF
+          fi
+
+          if [ -f "lib/sofa/src/erfam.h" ] && [ ! -f "lib/sofa/src/sofam.h" ]; then
+            echo '#include "erfam.h"' > lib/sofa/src/sofam.h
           fi
 
           test -f "lib/sofa/src/sofa.h" || test -f "lib/sofa/src/erfa.h" || { echo "ERREUR CRITIQUE : SOFA/ERFA introuvable"; exit 1; }
 
-      - name: 🔨 Compilation C++ & SOFA vers WebAssembly (Wasm)
+      - name: Compilation C++ et SOFA vers WebAssembly (Wasm)
         run: |
           SRC_FILE=""
           for candidate in "src/astro_engine.cpp" "src/wasm_astronomie.cpp" "astro_engine.cpp"; do
@@ -101,14 +133,18 @@ jobs:
           done
 
           if [ -z "$SRC_FILE" ]; then
-            echo "ERREUR CRITIQUE : Aucun fichier source C++ trouvé."
+            echo "ERREUR CRITIQUE : Aucun fichier source C++ trouve." >&2
             exit 1
           fi
 
           mkdir -p build_sofa
           for f in lib/sofa/src/*.c; do
             [ -f "$f" ] || continue
-            emcc -c "$f" -O3 -I lib/sofa/src -I src/ -o "build_sofa/$(basename ${f%.c}.o)"
+            base=$(basename "$f")
+            case "$base" in
+              t_*.c|erfaversion.c) continue ;;
+            esac
+            emcc -c "$f" -O3 -I lib/sofa/src -I src/ -o "build_sofa/${base%.c}.o"
           done
 
           OBJECTS=""
@@ -119,33 +155,36 @@ jobs:
           em++ "$SRC_FILE" $OBJECTS -O3 -std=c++17 \
             -I lib/sofa/src -I src/ \
             -s WASM=1 -s FORCE_FILESYSTEM=1 -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS="['_calculerParametresSiderauxEtSolaires','_calculerDepuisECEF','_normaliserDegres','_malloc','_free']" \
+            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_calculerOndulationGeoid','_chargerCoefficientsEGM','_tailleAstroInputParams','_tailleAstroResult','_offsetGumUncertaintyBudget','_offsetAstroResult','_malloc','_free']" \
             -s EXPORTED_RUNTIME_METHODS="['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']" \
             -o wasm_astronomie.js
 
-      - name: 📂 Assemblage du site Web
+      - name: Assemblage du site Web
         run: |
           mkdir -p public_site
           cp -f index.html manifest.json sw.js worker.js meteo_manager.js three.min.js public_site/ 2>/dev/null || true
           cp -rf textures public_site/ 2>/dev/null || true
-          cp -f EGM2008.gfc public_site/ 2>/dev/null || true
-          cp -f flux_live.json wasm_astronomie.js wasm_astronomie.wasm WMM2025.COF public_site/ 2>/dev/null || true
+          [ -f "EGM2008.gfc" ] && cp -f EGM2008.gfc public_site/ || true
+          [ -f "WMM2025.COF" ] && cp -f WMM2025.COF public_site/ || true
+          [ -f "finals2000A.all" ] && cp -f finals2000A.all public_site/ || true
+          cp -f flux_live.json wasm_astronomie.js wasm_astronomie.wasm public_site/
 
-      - name: 🔀 Créer une Pull Request automatique pour flux_live.json
+      - name: Creer une Pull Request automatique pour flux_live.json
         uses: peter-evans/create-pull-request@v6
         with:
           token: ${{ secrets.ACTIONS_PAT }}
-          commit-message: "Mise à jour automatique du flux live journalier [skip ci]"
-          title: "🤖 Mise à jour automatique de flux_live.json"
-          body: "Cette Pull Request met à jour automatiquement le fichier `flux_live.json` généré par le moteur multiphysique DE440s."
+          commit-message: "Mise a jour automatique du flux live journalier [skip ci]"
+          title: "Mise a jour automatique de flux_live.json"
+          body: "Cette Pull Request met a jour automatiquement le fichier flux_live.json genere par le moteur multiphysique DE440s."
           branch: update-flux-live
-          branch-suffix: timestamp # 👈 Indispensable : crée une branche unique (ex: update-flux-live-17182839) pour éviter tout conflit de rebase
+          branch-suffix: timestamp
           delete-branch: true
           base: main
           add-paths: |
             flux_live.json
+        continue-on-error: true
 
-      - name: 📦 Préparation de l'artefact GitHub Pages
+      - name: Preparation de l'artefact GitHub Pages
         uses: actions/upload-pages-artifact@v4
         with:
           path: 'public_site'
@@ -163,6 +202,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: 🚀 Déploiement vers GitHub Pages
+      - name: Deploiement vers GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
