@@ -46,9 +46,9 @@ jobs:
           path: |
             build_sofa/
             lib/sofa/
-          key: sofa-wasm-v3-${{ hashFiles('astro_engine.cpp', 'src/astro_engine.cpp', '.github/workflows/deploy.yml') }}
+          key: sofa-wasm-v4-${{ hashFiles('*.cpp', 'src/*.cpp', '.github/workflows/*.yml') }}
           restore-keys: |
-            sofa-wasm-v3-
+            sofa-wasm-v4-
 
       - name: Preparation de la bibliotheque SOFA C / ERFA
         run: |
@@ -58,18 +58,35 @@ jobs:
           GIT_TERMINAL_PROMPT=0 git clone --depth 1 https://github.com/liberfa/erfa.git lib/sofa_repo
           cp -r lib/sofa_repo/src/* lib/sofa/src/
           rm -rf lib/sofa_repo
+
           if [ -f "lib/sofa/src/erfa.h" ]; then
             cat << 'EOF' > lib/sofa/src/sofa.h
+          #ifndef SOFA_ERFA_SHIM_H
+          #define SOFA_ERFA_SHIM_H
           #include "erfa.h"
-          #define iauObl06 eraObl06
-          #define iauGst06a eraGst06a
-          #define iauAb eraAb
-          #define iauRefco eraRefco
-          #define iauC2t06a eraC2t06a
-          #define iauC2i06a eraC2i06a
-          #define iauEo06a eraEo06a
-          #define iauEra00 eraEra00
-          #define iauLd eraLd
+          #define iauObl06   eraObl06
+          #define iauGmst06  eraGmst06
+          #define iauEe06a   eraEe06a
+          #define iauGst06a  eraGst06a
+          #define iauPnm06a  eraPnm06a
+          #define iauFw2m    eraFw2m
+          #define iauSp00    eraSp00
+          #define iauPom00   eraPom00
+          #define iauPn      eraPn
+          #define iauRxp     eraRxp
+          #define iauTrxp    eraTrxp
+          #define iauC2s     eraC2s
+          #define iauHd2ae   eraHd2ae
+          #define iauAnp     eraAnp
+          #define iauAnpm    eraAnpm
+          #define iauAb      eraAb
+          #define iauRefco   eraRefco
+          #define iauC2t06a  eraC2t06a
+          #define iauC2i06a  eraC2i06a
+          #define iauEo06a   eraEo06a
+          #define iauEra00   eraEra00
+          #define iauLd      eraLd
+          #endif
           EOF
           fi
 
@@ -81,12 +98,30 @@ jobs:
 
       - name: Compilation C++ & SOFA vers WebAssembly (Wasm)
         run: |
-          SRC_FILE=$([ -f "astro_engine.cpp" ] && echo "astro_engine.cpp" || echo "src/astro_engine.cpp")
+          SRC_FILE=""
+          for candidate in astro_engine.cpp src/astro_engine.cpp astronomie.cpp src/astronomie.cpp; do
+            if [ -f "$candidate" ]; then
+              SRC_FILE="$candidate"
+              break
+            fi
+          done
+          if [ -z "$SRC_FILE" ]; then
+            SRC_FILE=$(find . -maxdepth 2 -name "*.cpp" | head -n 1)
+          fi
+          if [ -z "$SRC_FILE" ] || [ ! -f "$SRC_FILE" ]; then
+            echo "Aucun fichier source C++ trouve." >&2
+            exit 1
+          fi
+          echo "Compilation de $SRC_FILE"
+
           mkdir -p build_sofa
           for f in lib/sofa/src/*.c; do
             [ -f "$f" ] || continue
             [[ "$f" == *"erfaversion.c"* || "$f" == *"/t_"* ]] && continue
-            emcc -c "$f" -O3 -I lib/sofa/src -I src/ -o "build_sofa/$(basename ${f%.c}.o)"
+            obj="build_sofa/$(basename "${f%.c}.o")"
+            if [ ! -f "$obj" ]; then
+              emcc -c "$f" -O3 -I lib/sofa/src -I src/ -o "$obj"
+            fi
           done
 
           em++ "$SRC_FILE" build_sofa/*.o -O3 -std=c++17 \
@@ -122,7 +157,7 @@ jobs:
           python-version: '3.11'
 
       - name: Installer les dependances Python
-        run: pip install numpy skyfield scipy requests
+        run: pip install numpy skyfield
 
       - name: Cache du noyau JPL DE440s
         uses: actions/cache@v4
@@ -160,8 +195,30 @@ jobs:
 
       - name: Execution de l'extracteur multiphysique
         run: |
-          SCRIPT_PY=$([ -f "dynamic_multiphysics_engine.py" ] && echo "dynamic_multiphysics_engine.py" || echo "dynamic_multiphysics_engine (11).py")
-          python3 "$SCRIPT_PY" "43.284356" "5.358507" "49.81" --days 7 --out flux_live.json
+          SCRIPT_PY=""
+          for candidate in dynamic_multiphysics_engine.py "dynamic_multiphysics_engine (11).py" generateur_tchebychev.py; do
+            if [ -f "$candidate" ]; then
+              SCRIPT_PY="$candidate"
+              break
+            fi
+          done
+          if [ -z "$SCRIPT_PY" ]; then
+            SCRIPT_PY=$(find . -maxdepth 2 -name "*.py" ! -name "valider_horizons.py" | head -n 1)
+          fi
+          if [ -z "$SCRIPT_PY" ] || [ ! -f "$SCRIPT_PY" ]; then
+            echo "Aucun script Python extracteur trouve." >&2
+            exit 1
+          fi
+          echo "Execution de $SCRIPT_PY"
+
+          python3 "$SCRIPT_PY" \
+            --bsp de440s.bsp \
+            --out flux_live.json \
+            --jours 7.0 \
+            --lat 43.284356 \
+            --lon 5.358507 \
+            --alt 49.81 \
+            --finals finals2000A.all
 
       - name: Sauvegarde des donnees dynamiques (Flux & IERS)
         uses: actions/upload-artifact@v4
@@ -211,14 +268,18 @@ jobs:
           mkdir -p public_site
           HTML_SRC=$([ -f "index.html" ] && echo "index.html" || echo "index (38).html")
           WORKER_SRC=$([ -f "worker.js" ] && echo "worker.js" || echo "worker (12) (3).js")
-          [ -f "$HTML_SRC" ] && cp -f "$HTML_SRC" public_site/index.html
-          [ -f "$WORKER_SRC" ] && cp -f "$WORKER_SRC" public_site/worker.js
+          if [ ! -f "$HTML_SRC" ] || [ ! -f "$WORKER_SRC" ]; then
+            echo "Fichier HTML ou Worker introuvable ($HTML_SRC / $WORKER_SRC)." >&2
+            exit 1
+          fi
+          cp -f "$HTML_SRC" public_site/index.html
+          cp -f "$WORKER_SRC" public_site/worker.js
           cp -f manifest.json sw.js three.min.js public_site/ 2>/dev/null || true
           cp -rf textures public_site/ 2>/dev/null || true
-          cp -f wasm_astronomie.js wasm_astronomie.wasm flux_live.json finals2000A.all public_site/ 2>/dev/null || true
+          cp -f wasm_astronomie.js wasm_astronomie.wasm flux_live.json finals2000A.all public_site/
 
       - name: Preparation de l'artefact GitHub Pages
-        uses: upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v4
         with:
           path: 'public_site'
 
