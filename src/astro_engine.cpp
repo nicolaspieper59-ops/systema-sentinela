@@ -1,4 +1,3 @@
-
 #include <emscripten/emscripten.h>
 #include <cmath>
 #include <cstdlib>
@@ -181,18 +180,78 @@ double calculerOndulationGeoideEGM(double latDeg, double lonDeg) {
     if (!std::isfinite(latDeg) || !std::isfinite(lonDeg) || !g_egm_loaded || g_egm_coeffs.empty()) {
         return NAN;
     }
+
+    constexpr double GM = 3.986004415e14;
+    constexpr double R_REF = 6378136.3;
+    constexpr double A_WGS84 = 6378137.0;
+    constexpr double F_WGS84 = 1.0 / 298.257223563;
+    constexpr double E2 = F_WGS84 * (2.0 - F_WGS84);
+    constexpr double GAMMA_E = 9.7803253359;
+    constexpr double K_SOM = 0.00193185265241;
+
     double phi = latDeg * DEG2RAD;
     double lam = lonDeg * DEG2RAD;
     double sinPhi = std::sin(phi);
     double cosPhi = std::cos(phi);
+    double sin2 = sinPhi * sinPhi;
+
+    double nEll = A_WGS84 / std::sqrt(1.0 - E2 * sin2);
+    double x = nEll * cosPhi;
+    double z = nEll * (1.0 - E2) * sinPhi;
+    double r = std::hypot(x, z);
+    if (r <= 0.0) return NAN;
+
+    double t = std::clamp(z / r, -1.0, 1.0);
+    double u = std::sqrt(std::max(0.0, 1.0 - t * t));
+    double gamma = GAMMA_E * (1.0 + K_SOM * sin2) / std::sqrt(1.0 - E2 * sin2);
+
+    int nMax = 0;
+    for (const auto& c : g_egm_coeffs) {
+        if (c.n > nMax) nMax = c.n;
+    }
+    nMax = std::min(nMax, 180);
+    if (nMax < 2) return 0.0;
+
+    std::vector<double> cosMLam(nMax + 1, 1.0), sinMLam(nMax + 1, 0.0);
+    double cLam = std::cos(lam), sLam = std::sin(lam);
+    for (int m = 1; m <= nMax; ++m) {
+        cosMLam[m] = cosMLam[m - 1] * cLam - sinMLam[m - 1] * sLam;
+        sinMLam[m] = sinMLam[m - 1] * cLam + cosMLam[m - 1] * sLam;
+    }
+
+    std::vector<std::vector<double>> P(nMax + 1, std::vector<double>(nMax + 1, 0.0));
+    P[0][0] = 1.0;
+    if (nMax >= 1) {
+        P[1][0] = std::sqrt(3.0) * t;
+        P[1][1] = std::sqrt(3.0) * u;
+    }
+    for (int m = 0; m <= nMax; ++m) {
+        if (m >= 2) {
+            P[m][m] = std::sqrt((2.0 * m + 1.0) / (2.0 * m)) * u * P[m - 1][m - 1];
+        }
+        if (m + 1 <= nMax) {
+            P[m + 1][m] = std::sqrt(2.0 * m + 3.0) * t * P[m][m];
+        }
+        for (int n = m + 2; n <= nMax; ++n) {
+            double den = static_cast<double>((n - m) * (n + m));
+            double aNm = std::sqrt(static_cast<double>((2 * n - 1) * (2 * n + 1)) / den);
+            double bNm = std::sqrt(static_cast<double>((2 * n + 1) * (n + m - 1) * (n - m - 1)) /
+                                   (static_cast<double>(2 * n - 3) * den));
+            P[n][m] = aNm * t * P[n - 1][m] - bNm * P[n - 2][m];
+        }
+    }
+
+    std::vector<double> rPow(nMax + 1, 1.0);
+    double ratio = R_REF / r;
+    for (int n = 1; n <= nMax; ++n) rPow[n] = rPow[n - 1] * ratio;
+
     double somme = 0.0;
     for (const auto& c : g_egm_coeffs) {
-        if (c.n < 2) continue;
-        double leg = (c.m == 0) ? 0.5 * (3.0 * sinPhi * sinPhi - 1.0)
-                               : 3.0 * sinPhi * cosPhi;
-        somme += leg * (c.cbar * std::cos(c.m * lam) + c.sbar * std::sin(c.m * lam));
+        if (c.n < 2 || c.n > nMax || c.m < 0 || c.m > c.n) continue;
+        somme += rPow[c.n] * P[c.n][c.m] * (c.cbar * cosMLam[c.m] + c.sbar * sinMLam[c.m]);
     }
-    return RAYON_TERRE_KM * 1000.0 * somme;
+
+    return ((GM / r) * somme) / gamma;
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -235,6 +294,25 @@ void calculerParametresSiderauxEtSolaires(double timestampUt1Sec, double lonDeg,
     out4[3] = gastRad * RAD2DEG;
 }
 
+static double calculerRefractionHumideRad(double elGeomDeg, double tempC, double presHpa, double humiditePct) {
+    if (!std::isfinite(elGeomDeg) || elGeomDeg < -2.0) return 0.0;
+    double tSafe = std::isfinite(tempC) ? tempC : 15.0;
+    double pSafe = (std::isfinite(presHpa) && presHpa > 0.0) ? presHpa : 1013.25;
+    double rh = std::isfinite(humiditePct) ? std::clamp(humiditePct, 0.0, 100.0) / 100.0 : 0.5;
+    double tk = tSafe + 273.15;
+    if (tk <= 1.0) return 0.0;
+
+    double es = 6.1121 * std::exp((18.678 - tSafe / 234.5) * (tSafe / (257.14 + tSafe)));
+    double eVap = rh * es;
+    double nMinus1 = (77.6e-6 * (pSafe - eVap) + 64.8e-6 * eVap) / tk;
+    double nRef = (77.6e-6 * (1013.25 - 6.15) + 64.8e-6 * 6.15) / 283.15;
+    double facteur = std::clamp(nMinus1 / nRef, 0.5, 1.6);
+
+    double elClamped = std::max(elGeomDeg, -1.5);
+    double rArcmin = 1.02 / std::tan((elClamped + 10.3 / (elClamped + 5.11)) * DEG2RAD);
+    return std::max(0.0, (rArcmin * facteur / 60.0) * DEG2RAD);
+}
+
 static bool calculerDemiAngleHorairePassage(
     double latDeg,
     double decDeg,
@@ -273,17 +351,21 @@ static void calculerBudgetGUM(
 
     const double rayleigh = 0.0004;
     const double thermal = 0.0010;
-    const double timing = (params && std::isfinite(params->deltaTSeconds)) ? 0.0005 : 0.0050;
+    const double timing = (params && std::isfinite(params->deltaTSeconds)) ? 0.0020 : 0.0150;
     const double sensorSigma = (std::isfinite(sensorSigmaArcsec) && sensorSigmaArcsec >= 0.0)
         ? sensorSigmaArcsec
         : 0.0;
 
     double uRefrac = 0.0;
-    if (result && std::isfinite(result->elevRefractee) && result->elevRefractee > -1.0) {
+    if (result && std::isfinite(result->elevRefractee) && result->elevRefractee > -1.5) {
         const double elSafe = std::max(0.5, result->elevRefractee);
         const double zRad = std::min(1.52, (90.0 - elSafe) * DEG2RAD);
         const double airFactor = 1.0 / std::max(0.05, std::cos(zRad));
-        uRefrac = 0.08 * std::pow(airFactor, 1.4);
+        const double uTemp = (params && std::isfinite(params->tempC)) ? 0.5 : 2.0;
+        const double uPres = (params && std::isfinite(params->presHpa)) ? 1.0 : 5.0;
+        const double uHum  = (params && std::isfinite(params->humiditePct)) ? 5.0 : 20.0;
+        const double uMeteo = (0.04 * uTemp + 0.015 * uPres + 0.005 * uHum) * airFactor;
+        uRefrac = std::hypot(0.12 * std::pow(airFactor, 1.35), uMeteo);
     }
 
     const double combined = std::sqrt(
@@ -398,15 +480,10 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     double azRad = 0.0, elGeomRad = 0.0;
     iauHd2ae(haRad, decRad, phi, &azRad, &elGeomRad);
 
-    double elRefrRad = elGeomRad;
-    double pres = (std::isfinite(params->presHpa) && params->presHpa > 0.0) ? params->presHpa : NAN;
-    double temp = std::isfinite(params->tempC) ? params->tempC : NAN;
     double elGeomDeg = elGeomRad * RAD2DEG;
-    if (std::isfinite(pres) && std::isfinite(temp) && (temp + 273.15) > 1.0 && elGeomDeg > -1.0) {
-        double rArcmin = 1.02 / std::tan((elGeomDeg + 10.3 / (elGeomDeg + 5.11)) * DEG2RAD);
-        double corrFactor = (pres / 1010.0) * (283.0 / (273.0 + temp));
-        elRefrRad += (rArcmin * corrFactor / 60.0) * DEG2RAD;
-    }
+    double elRefrRad = elGeomRad + calculerRefractionHumideRad(
+        elGeomDeg, params->tempC, params->presHpa, params->humiditePct
+    );
 
     double relVx = params->vx_km_s - params->earthVx_km_s;
     double relVy = params->vy_km_s - params->earthVy_km_s;
