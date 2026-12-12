@@ -1,5 +1,5 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.82 - Signe WMM corrigé + DeltaT aligné + offsetAstroResult)
+ * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.82 - Signe WMM corrigé + DeltaT dynamique + offsetAstroResult)
  */
 
 let jplMatrixData = null;
@@ -167,6 +167,16 @@ function calculerAnneeDecimaleUtc(timestampMs) {
     const debutAnnee = Date.UTC(annee, 0, 1, 0, 0, 0);
     const finAnnee = Date.UTC(annee + 1, 0, 1, 0, 0, 0);
     return annee + (timestampMs - debutAnnee) / (finAnnee - debutAnnee);
+}
+
+function calculerDeltaTSecondes(timestampSec) {
+    if (!estNombreFini(timestampSec)) return DELTA_T_DEFAUT_SEC;
+    const anneeDecimale = calculerAnneeDecimaleUtc(timestampSec * 1000.0);
+    if (anneeDecimale >= 2017.0 && anneeDecimale <= 2030.0) {
+        return DELTA_T_DEFAUT_SEC;
+    }
+    const t = anneeDecimale - 2000.0;
+    return 62.92 + 0.32217 * t + 0.005589 * t * t;
 }
 
 function calculerWMM2025Complet(latDeg, lonDeg, altMeters, timestampMs, coeffs) {
@@ -355,6 +365,9 @@ function validerEntreesCalcul(params) {
     if (c.lat < -90.0 || c.lat > 90.0 || c.lon < -180.0 || c.lon > 180.0) {
         throw new Error("Coordonnées géodésiques hors limites physiques.");
     }
+    if (c.alt < -500.0 || c.alt > 100000.0) {
+        throw new Error("Altitude géodésique hors limites physiques.");
+    }
     const m = params.meteo || {};
     return {
         timestampUtc: params.timestampUtc,
@@ -439,7 +452,7 @@ function traiterCalculsWasmStricts(rawParams) {
     const { timestampUtc, coords, meteo } = validerEntreesCalcul(rawParams);
     const timestampSec = timestampUtc / 1000.0;
 
-    const deltaTSeconds = DELTA_T_DEFAUT_SEC;
+    const deltaTSeconds = calculerDeltaTSecondes(timestampSec);
     const ut1UtcSec = estNombreFini(iersEopCourant.ut1_utc_sec) ? iersEopCourant.ut1_utc_sec : 0.0;
     const xpArcsec = estNombreFini(iersEopCourant.xp_arcsec) ? iersEopCourant.xp_arcsec : 0.0;
     const ypArcsec = estNombreFini(iersEopCourant.yp_arcsec) ? iersEopCourant.yp_arcsec : 0.0;
@@ -648,5 +661,4 @@ function traiterCalculsWasmStricts(rawParams) {
             longSolaireDeg: estNombreFini(sunTrueLong) ? sunTrueLong : null
         }
     });
-            }
-            
+}
