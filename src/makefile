@@ -3,7 +3,7 @@
 CC = emcc
 CXX = em++
 CFLAGS_C = -O3 -I lib/sofa/src -I src/
-CXXFLAGS = -O3 -std=c++17 -I lib/sofa/src -I src/
+CXXFLAGS = -O3 -Wall -Wextra -std=c++17 -I lib/sofa/src -I src/
 TARGET = ../wasm_astronomie.js
 
 SRCS_C = $(wildcard lib/sofa/src/*.c)
