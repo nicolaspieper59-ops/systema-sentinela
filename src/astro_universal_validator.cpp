@@ -11,8 +11,6 @@
 #include <string>
 #include <vector>
 
-// Parseur JSON minimaliste suffisant pour valider objets, tableaux, chaînes et nombres.
-// Pour une production exigeante, préférer nlohmann/json ou simdjson.
 struct JsonVal {
     enum Type { Null, Bool, Number, String, Array, Object };
     Type type = Null;
@@ -146,7 +144,7 @@ private:
 
     bool parseArray(JsonVal& v) {
         v.type = JsonVal::Array;
-        ++pos_; // '['
+        ++pos_;
         skipWs();
         if (pos_ < s_.size() && s_[pos_] == ']') {
             ++pos_;
@@ -170,7 +168,7 @@ private:
 
     bool parseObject(JsonVal& v) {
         v.type = JsonVal::Object;
-        ++pos_; // '{'
+        ++pos_;
         skipWs();
         if (pos_ < s_.size() && s_[pos_] == '}') {
             ++pos_;
@@ -234,79 +232,132 @@ static bool collectFiniteNumbers(const JsonVal& v, size_t& count, size_t& nonFin
     }
 }
 
-// Vérifie si un objet corps contient une fenêtre temporelle [t_min, t_max] couvrant targetEpoch (si fourni).
-static bool checkTimeCoverage(const JsonVal& bodyVal, bool hasTargetEpoch, double targetEpoch) {
-    if (bodyVal.type != JsonVal::Object) return false;
-    double minStart = std::numeric_limits<double>::infinity();
-    double maxEnd = -std::numeric_limits<double>::infinity();
-    bool foundWindow = false;
+// Extrait la liste de segments d'un corps (supporte DATA[corps] en Array ou en Object { segments: [...] })
+static const JsonVal* extractSegmentsArray(const JsonVal& bodyVal) {
+    if (bodyVal.type == JsonVal::Array) {
+        return &bodyVal;
+    }
+    if (bodyVal.type == JsonVal::Object) {
+        const JsonVal* segs = findKeyCaseInsensitive(bodyVal, "segments");
+        if (!segs) segs = findKeyCaseInsensitive(bodyVal, "windows");
+        if (segs && segs->type == JsonVal::Array) return segs;
+    }
+    return nullptr;
+}
 
-    auto considerPair = [&](double a, double b) {
-        if (std::isfinite(a) && std::isfinite(b)) {
-            if (a > b) std::swap(a, b);
-            minStart = std::min(minStart, a);
-            maxEnd = std::max(maxEnd, b);
-            foundWindow = true;
-        }
-    };
-
-    const JsonVal* tMin = findKeyCaseInsensitive(bodyVal, "t_min");
-    const JsonVal* tMax = findKeyCaseInsensitive(bodyVal, "t_max");
-    if (tMin && tMin->type == JsonVal::Number && tMax && tMax->type == JsonVal::Number) {
-        considerPair(tMin->num, tMax->num);
+// Vérifie les segments Tchebychev (t_start/t_end ou t0/t1), leur ordre, continuité et couverture temporelle.
+static bool checkSegmentsAndCoverage(
+    const JsonVal& bodyVal,
+    const std::string& corpsName,
+    bool hasTargetEpoch,
+    double targetEpoch
+) {
+    const JsonVal* segs = extractSegmentsArray(bodyVal);
+    if (!segs || segs->arr.empty()) {
+        std::cerr << "[ERREUR] Aucun segment valide trouvé pour " << corpsName << ".\n";
+        return false;
     }
 
-    const JsonVal* segs = findKeyCaseInsensitive(bodyVal, "segments");
-    if (!segs) segs = findKeyCaseInsensitive(bodyVal, "windows");
-    if (segs && segs->type == JsonVal::Array) {
-        for (const auto& s : segs->arr) {
-            if (s.type != JsonVal::Object) continue;
-            const JsonVal* s0 = findKeyCaseInsensitive(s, "t0");
-            if (!s0) s0 = findKeyCaseInsensitive(s, "start");
-            const JsonVal* s1 = findKeyCaseInsensitive(s, "t1");
-            if (!s1) s1 = findKeyCaseInsensitive(s, "end");
-            if (s0 && s0->type == JsonVal::Number && s1 && s1->type == JsonVal::Number) {
-                considerPair(s0->num, s1->num);
-            }
+    struct Interval { double t0; double t1; };
+    std::vector<Interval> intervals;
+    intervals.reserve(segs->arr.size());
+
+    for (const auto& s : segs->arr) {
+        if (s.type != JsonVal::Object) {
+            std::cerr << "[ERREUR] Segment non-objet pour " << corpsName << ".\n";
+            return false;
+        }
+        const JsonVal* s0 = findKeyCaseInsensitive(s, "t_start");
+        if (!s0) s0 = findKeyCaseInsensitive(s, "t0");
+        const JsonVal* s1 = findKeyCaseInsensitive(s, "t_end");
+        if (!s1) s1 = findKeyCaseInsensitive(s, "t1");
+
+        if (!s0 || s0->type != JsonVal::Number || !s1 || s1->type != JsonVal::Number) {
+            std::cerr << "[ERREUR] Bornes temporelles manquantes dans un segment de " << corpsName << ".\n";
+            return false;
+        }
+        if (!std::isfinite(s0->num) || !std::isfinite(s1->num) || s1->num <= s0->num) {
+            std::cerr << "[ERREUR] Bornes temporelles invalides pour " << corpsName << ".\n";
+            return false;
+        }
+
+        // Vérifie la présence des coefficients Chebyshev cx, cy, cz
+        const JsonVal* cx = findKeyCaseInsensitive(s, "cx");
+        const JsonVal* cy = findKeyCaseInsensitive(s, "cy");
+        const JsonVal* cz = findKeyCaseInsensitive(s, "cz");
+        if (!cx || cx->type != JsonVal::Array || cx->arr.empty() ||
+            !cy || cy->type != JsonVal::Array || cy->arr.empty() ||
+            !cz || cz->type != JsonVal::Array || cz->arr.empty()) {
+            std::cerr << "[ERREUR] Coefficients cx/cy/cz manquants ou vides pour " << corpsName << ".\n";
+            return false;
+        }
+
+        intervals.push_back({s0->num, s1->num});
+    }
+
+    std::sort(intervals.begin(), intervals.end(), [](const Interval& a, const Interval& b) {
+        return a.t0 < b.t0;
+    });
+
+    for (size_t i = 1; i < intervals.size(); ++i) {
+        if (intervals[i].t0 - intervals[i - 1].t1 > 1e-3) {
+            std::cerr << "[AVERTISSEMENT] Discontinuité temporelle pour " << corpsName
+                      << " (" << (intervals[i].t0 - intervals[i - 1].t1) << " s)\n";
         }
     }
 
-    if (hasTargetEpoch && foundWindow) {
-        return (targetEpoch >= minStart && targetEpoch <= maxEnd);
+    if (hasTargetEpoch) {
+        double minStart = intervals.front().t0;
+        double maxEnd = intervals.back().t1;
+        if (targetEpoch < minStart || targetEpoch > maxEnd) {
+            std::cerr << "[ERREUR] Fenêtre temporelle hors bornes pour " << corpsName
+                      << " (époque cible = " << targetEpoch << ", plage = [" << minStart << ", " << maxEnd << "])\n";
+            return false;
+        }
     }
     return true;
 }
 
-// Compare des angles en degrés avec une référence JSON optionnelle :
-// Format attendu de refJson : { "max_error_arcsec": 2.0, "samples": { "mars": { "ra_deg": ..., "dec_deg": ... }, ... } }
-static bool validateAgainstReference(
-    const JsonVal& dataObj,
+// Compare les sorties topocentriques calculées (--engine-out) avec une référence JSON (--ref) en arcsecondes.
+static bool validateTopocentricOutputs(
+    const std::string& engineOutPath,
     const std::string& refPath,
     double defaultMaxArcsec
 ) {
-    if (refPath.empty()) return true;
+    if (engineOutPath.empty() && refPath.empty()) return true;
+    if (engineOutPath.empty() || refPath.empty()) {
+        std::cerr << "[ERREUR] --engine-out et --ref doivent tous deux être fournis pour la comparaison topocentrique.\n";
+        return false;
+    }
 
-    std::ifstream refFile(refPath);
-    if (!refFile.is_open()) {
-        std::cerr << "[ERREUR] Impossible d'ouvrir le fichier de référence : " << refPath << "\n";
+    auto loadJsonObj = [](const std::string& path, JsonVal& out) -> bool {
+        std::ifstream f(path);
+        if (!f.is_open()) {
+            std::cerr << "[ERREUR] Impossible d'ouvrir : " << path << "\n";
+            return false;
+        }
+        std::ostringstream oss;
+        oss << f.rdbuf();
+        MiniJsonParser parser(oss.str());
+        return parser.parse(out) && out.type == JsonVal::Object;
+    };
+
+    JsonVal engRoot, refRoot;
+    if (!loadJsonObj(engineOutPath, engRoot) || !loadJsonObj(refPath, refRoot)) {
+        std::cerr << "[ERREUR] Fichier JSON invalide pour --engine-out ou --ref.\n";
         return false;
     }
-    std::ostringstream oss;
-    oss << refFile.rdbuf();
-    MiniJsonParser parser(oss.str());
-    JsonVal root;
-    if (!parser.parse(root) || root.type != JsonVal::Object) {
-        std::cerr << "[ERREUR] Fichier de référence JSON invalide : " << refPath << "\n";
-        return false;
-    }
+
+    const JsonVal* engData = findKeyCaseInsensitive(engRoot, "data");
+    if (!engData) engData = &engRoot;
 
     double maxAllowedArcsec = defaultMaxArcsec;
-    const JsonVal* maxErrVal = findKeyCaseInsensitive(root, "max_error_arcsec");
+    const JsonVal* maxErrVal = findKeyCaseInsensitive(refRoot, "max_error_arcsec");
     if (maxErrVal && maxErrVal->type == JsonVal::Number && maxErrVal->num > 0.0) {
         maxAllowedArcsec = maxErrVal->num;
     }
 
-    const JsonVal* samples = findKeyCaseInsensitive(root, "samples");
+    const JsonVal* samples = findKeyCaseInsensitive(refRoot, "samples");
     if (!samples || samples->type != JsonVal::Object) {
         std::cerr << "[ERREUR] Bloc 'samples' manquant dans le fichier de référence.\n";
         return false;
@@ -317,24 +368,22 @@ static bool validateAgainstReference(
 
     for (const auto& kv : samples->obj) {
         std::string bodyKey = toLower(kv.first);
-        const JsonVal* actualBody = findKeyCaseInsensitive(dataObj, bodyKey);
+        const JsonVal* actualBody = findKeyCaseInsensitive(*engData, bodyKey);
         if (!actualBody || actualBody->type != JsonVal::Object || kv.second.type != JsonVal::Object) {
-            std::cerr << "[ERREUR] Corps de référence introuvable ou invalide : " << bodyKey << "\n";
+            std::cerr << "[ERREUR] Corps manquant ou invalide dans les sorties moteur : " << bodyKey << "\n";
             return false;
         }
 
-        // Compare les clés numériques communes se terminant par "_deg" (ex. ra_deg, dec_deg, az_deg, el_deg).
         for (const auto& mKv : kv.second.obj) {
             std::string metricLow = toLower(mKv.first);
             if (metricLow.size() >= 4 && metricLow.substr(metricLow.size() - 4) == "_deg") {
                 if (mKv.second.type != JsonVal::Number || !std::isfinite(mKv.second.num)) continue;
                 const JsonVal* actualMetric = findKeyCaseInsensitive(*actualBody, metricLow);
                 if (!actualMetric || actualMetric->type != JsonVal::Number || !std::isfinite(actualMetric->num)) {
-                    std::cerr << "[ERREUR] Métrique '" << metricLow << "' manquante ou non numérique pour " << bodyKey << "\n";
+                    std::cerr << "[ERREUR] Métrique '" << metricLow << "' manquante pour " << bodyKey << "\n";
                     return false;
                 }
                 double diffDeg = std::abs(actualMetric->num - mKv.second.num);
-                // Gestion du wrap 0/360° si le nom contient "ra" ou "az"
                 if (metricLow.find("ra") != std::string::npos || metricLow.find("az") != std::string::npos) {
                     diffDeg = std::fmod(diffDeg, 360.0);
                     if (diffDeg > 180.0) diffDeg = 360.0 - diffDeg;
@@ -343,7 +392,7 @@ static bool validateAgainstReference(
                 worstArcsec = std::max(worstArcsec, diffArcsec);
                 ++checked;
                 if (diffArcsec > maxAllowedArcsec) {
-                    std::cerr << "[ÉCHEC PRÉCISION] " << bodyKey << "." << metricLow
+                    std::cerr << "[ÉCHEC PRÉCISION TOPO] " << bodyKey << "." << metricLow
                               << " écart = " << std::fixed << std::setprecision(4) << diffArcsec
                               << "\" (> seuil " << maxAllowedArcsec << "\")\n";
                     return false;
@@ -352,7 +401,7 @@ static bool validateAgainstReference(
         }
     }
 
-    std::cout << "[PRÉCISION] " << checked << " métriques comparées — écart max = "
+    std::cout << "[PRÉCISION TOPO] " << checked << " métriques comparées — écart max = "
               << std::fixed << std::setprecision(4) << worstArcsec
               << "\" (seuil <= " << maxAllowedArcsec << "\")\n";
     return true;
@@ -361,6 +410,7 @@ static bool validateAgainstReference(
 bool validerFichierEphemerides(
     const std::string& cheminJson,
     const std::string& cheminRef,
+    const std::string& cheminEngineOut,
     bool hasEpoch,
     double epochVal,
     double maxArcsec
@@ -393,10 +443,9 @@ bool validerFichierEphemerides(
         return false;
     }
 
-    const JsonVal* almanach = findKeyCaseInsensitive(root, "almanach");
     const JsonVal* data = findKeyCaseInsensitive(root, "data");
-    if (!almanach || !data || data->type != JsonVal::Object) {
-        std::cerr << "[ERREUR] Blocs 'ALMANACH' ou 'DATA' (objet) manquants.\n";
+    if (!data || data->type != JsonVal::Object) {
+        std::cerr << "[ERREUR] Bloc 'DATA' (objet) manquant.\n";
         return false;
     }
 
@@ -411,9 +460,7 @@ bool validerFichierEphemerides(
             std::cerr << "[ERREUR] Corps manquant dans DATA : " << corps << "\n";
             return false;
         }
-        if (!checkTimeCoverage(*bodyVal, hasEpoch, epochVal)) {
-            std::cerr << "[ERREUR] Fenêtre temporelle hors bornes pour " << corps
-                      << " (époque cible = " << epochVal << ")\n";
+        if (!checkSegmentsAndCoverage(*bodyVal, corps, hasEpoch, epochVal)) {
             return false;
         }
     }
@@ -428,7 +475,7 @@ bool validerFichierEphemerides(
     std::cout << "[SUCCÈS] JSON valide (" << tailleFichier << " octets, "
               << numCount << " nombres finis, 9 corps présents dans DATA).\n";
 
-    if (!validateAgainstReference(*data, cheminRef, maxArcsec)) {
+    if (!validateTopocentricOutputs(cheminEngineOut, cheminRef, maxArcsec)) {
         return false;
     }
 
@@ -440,6 +487,7 @@ bool validerFichierEphemerides(
 int main(int argc, char* argv[]) {
     std::string cheminJson = "flux_live.json";
     std::string cheminRef;
+    std::string cheminEngineOut;
     bool hasEpoch = false;
     double epochVal = 0.0;
     double maxArcsec = 2.0;
@@ -448,6 +496,8 @@ int main(int argc, char* argv[]) {
         std::string arg = argv[i];
         if (arg == "--ref" && i + 1 < argc) {
             cheminRef = argv[++i];
+        } else if (arg == "--engine-out" && i + 1 < argc) {
+            cheminEngineOut = argv[++i];
         } else if (arg == "--epoch" && i + 1 < argc) {
             char* endPtr = nullptr;
             epochVal = std::strtod(argv[++i], &endPtr);
@@ -463,5 +513,5 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    return validerFichierEphemerides(cheminJson, cheminRef, hasEpoch, epochVal, maxArcsec) ? 0 : 1;
+    return validerFichierEphemerides(cheminJson, cheminRef, cheminEngineOut, hasEpoch, epochVal, maxArcsec) ? 0 : 1;
 }
