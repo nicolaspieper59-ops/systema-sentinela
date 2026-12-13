@@ -32,6 +32,7 @@ CIBLE_BSP = {
 
 UNIX_EPOCH_JD = 2440587.5
 AU_KM = 149597870.7
+C_KM_S = 299792.458
 
 
 def _normaliser_corps_map(data):
@@ -84,22 +85,45 @@ def verifier_integrite_flux(chemin_json):
     return data, corps_map
 
 
-def _evaluer_segment_pos_km(seg, t_sec):
-    t0 = float(seg["t_start"])
-    t1 = float(seg["t_end"])
-    denom = t1 - t0
-    u = np.clip((2.0 * t_sec - (t0 + t1)) / denom, -1.0, 1.0)
-    return np.vstack([
-        np.polynomial.chebyshev.chebval(u, seg["cx"]),
-        np.polynomial.chebyshev.chebval(u, seg["cy"]),
-        np.polynomial.chebyshev.chebval(u, seg["cz"]),
-    ])
+def _evaluer_segments_pos_km(segments, t_arr):
+    out = np.full((3, len(t_arr)), np.nan, dtype=np.float64)
+    t0_arr = np.array([float(s["t_start"]) for s in segments], dtype=np.float64)
+    t1_arr = np.array([float(s["t_end"]) for s in segments], dtype=np.float64)
+
+    for idx, t_val in enumerate(t_arr):
+        pos = np.searchsorted(t0_arr, t_val, side="right") - 1
+        if pos < 0:
+            pos = 0
+        elif pos >= len(segments):
+            pos = len(segments) - 1
+        if idx > 0 and t_val <= t1_arr[idx - 1] and t_val >= t0_arr[idx - 1]:
+            pos = idx - 1
+
+        seg = segments[pos]
+        t0 = float(seg["t_start"])
+        t1 = float(seg["t_end"])
+        u = np.clip((2.0 * t_val - (t0 + t1)) / (t1 - t0), -1.0, 1.0)
+        out[:, idx] = [
+            np.polynomial.chebyshev.chebval(u, seg["cx"]),
+            np.polynomial.chebyshev.chebval(u, seg["cy"]),
+            np.polynomial.chebyshev.chebval(u, seg["cz"]),
+        ]
+    return out
+
+
+def _evaluer_avec_temps_lumiere_km(segments, t_obs_sec, obs_gcrs_km, n_iter=4):
+    t_emit = t_obs_sec.copy()
+    for _ in range(n_iter):
+        pos_emit = _evaluer_segments_pos_km(segments, t_emit)
+        dist_km = np.linalg.norm(pos_emit - obs_gcrs_km, axis=0)
+        t_emit = t_obs_sec - (dist_km / C_KM_S)
+    return _evaluer_segments_pos_km(segments, t_emit)
 
 
 def _ecart_angulaire_vecteurs_arcsec(v1, v2):
     n1 = np.linalg.norm(v1, axis=0)
     n2 = np.linalg.norm(v2, axis=0)
-    cos_ang = np.clip(np.sum(v1 * v2, axis=0) / (n1 * n2), -1.0, 1.0)
+    cos_ang = np.clip(np.sum(v1 * v2, axis=0) / np.maximum(n1 * n2, 1e-30), -1.0, 1.0)
     return np.degrees(np.arccos(cos_ang)) * 3600.0
 
 
@@ -111,6 +135,11 @@ def executer_audit_precision(
     lat=43.284356,
     lon=5.358507,
     alt=49.8,
+    temp_c=None,
+    pres_hpa=None,
+    time_scale="tt",
+    delta_t_sec=69.184,
+    light_time=True,
 ):
     try:
         ts = load.timescale()
@@ -121,22 +150,8 @@ def executer_audit_precision(
 
     earth = eph["earth"]
     station = earth + wgs84.latlon(lat, lon, elevation_m=alt)
-    lat_r = np.radians(lat)
-    lon_r = np.radians(lon)
-    east = np.array([-np.sin(lon_r), np.cos(lon_r), 0.0], dtype=np.float64)
-    north = np.array([
-        -np.sin(lat_r) * np.cos(lon_r),
-        -np.sin(lat_r) * np.sin(lon_r),
-        np.cos(lat_r),
-    ], dtype=np.float64)
-    up = np.array([
-        np.cos(lat_r) * np.cos(lon_r),
-        np.cos(lat_r) * np.sin(lon_r),
-        np.sin(lat_r),
-    ], dtype=np.float64)
-
     print(f"\n--- AUDIT DE PRÉCISION TOPOCENTRIQUE ({nb_points} POINTS / SEUIL {max_err_arcsec}\") ---")
-    print(f"Station : lat={lat:.6f}°, lon={lon:.6f}°, alt={alt:.2f}m")
+    print(f"Station : lat={lat:.6f}°, lon={lon:.6f}°, alt={alt:.2f}m | Échelle entrée : {time_scale.upper()} | Temps-lumière : {light_time}")
 
     pire_erreur_globale = 0.0
     for nom in CORPS_REQUIS:
@@ -145,23 +160,41 @@ def executer_audit_precision(
         t_max = max(float(s["t_end"]) for s in segments)
         t_samples = np.linspace(t_min, t_max, nb_points)
 
-        fit_pos_gcrs = np.full((3, nb_points), np.nan)
-        for idx, t_val in enumerate(t_samples):
-            seg = next((s for s in segments if float(s["t_start"]) <= t_val <= float(s["t_end"])), segments[-1])
-            fit_pos_gcrs[:, idx] = _evaluer_segment_pos_km(seg, t_val)[:, 0]
+        t_tt_sec = t_samples if time_scale.lower() == "tt" else (t_samples + float(delta_t_sec))
+        times_tt = ts.tt_jd((t_tt_sec / 86400.0) + UNIX_EPOCH_JD)
 
-        times_tt = ts.tt_jd((t_samples / 86400.0) + UNIX_EPOCH_JD)
         obs_gcrs_km = station.at(times_tt).position.km
+        if light_time:
+            fit_pos_gcrs = _evaluer_avec_temps_lumiere_km(segments, t_tt_sec, obs_gcrs_km)
+        else:
+            fit_pos_gcrs = _evaluer_segments_pos_km(segments, t_tt_sec)
+
         fit_topo_gcrs_km = fit_pos_gcrs - obs_gcrs_km
 
-        # Comparaison géométrique sans réfraction pour isoler l'erreur Chebyshev / repère
         astrometric = station.at(times_tt).observe(eph[CIBLE_BSP[nom]])
-        alt_ref, az_ref, dist_ref = astrometric.apparent().altaz()
+        if temp_c is not None and pres_hpa is not None:
+            alt_ref, az_ref, dist_ref = astrometric.apparent().altaz(temperature_C=temp_c, pressure_mbar=pres_hpa)
+        else:
+            alt_ref, az_ref, dist_ref = astrometric.apparent().altaz()
 
         fit_topo_itrs = np.zeros_like(fit_topo_gcrs_km)
         for i in range(nb_points):
             g_pos = Geocentric(fit_topo_gcrs_km[:, i:i + 1] / AU_KM, t=times_tt[i])
             fit_topo_itrs[:, i] = g_pos.frame_xyz(itrs).km[:, 0]
+
+        lat_r = np.radians(lat)
+        lon_r = np.radians(lon)
+        east = np.array([-np.sin(lon_r), np.cos(lon_r), 0.0], dtype=np.float64)
+        north = np.array([
+            -np.sin(lat_r) * np.cos(lon_r),
+            -np.sin(lat_r) * np.sin(lon_r),
+            np.cos(lat_r),
+        ], dtype=np.float64)
+        up = np.array([
+            np.cos(lat_r) * np.cos(lon_r),
+            np.cos(lat_r) * np.sin(lon_r),
+            np.sin(lat_r),
+        ], dtype=np.float64)
 
         az_r = np.radians(az_ref.degrees)
         el_r = np.radians(alt_ref.degrees)
@@ -198,6 +231,11 @@ def main():
     parser.add_argument("--lat", type=float, default=43.284356, help="Latitude station (°)")
     parser.add_argument("--lon", type=float, default=5.358507, help="Longitude station (°)")
     parser.add_argument("--alt", type=float, default=49.8, help="Altitude station (m)")
+    parser.add_argument("--temp-c", type=float, default=None, help="Température (°C) optionnelle")
+    parser.add_argument("--pres-hpa", type=float, default=None, help="Pression (hPa) optionnelle")
+    parser.add_argument("--time-scale", choices=["tt", "utc"], default="tt", help="Échelle des timestamps t_start/t_end")
+    parser.add_argument("--delta-t-sec", type=float, default=69.184, help="Décalage TT - UTC en secondes si --time-scale utc")
+    parser.add_argument("--no-light-time", action="store_true", help="Désactive la boucle itérative de temps-lumière")
     args = parser.parse_args()
 
     _, corps_map = verifier_integrite_flux(args.json)
@@ -209,6 +247,11 @@ def main():
         lat=args.lat,
         lon=args.lon,
         alt=args.alt,
+        temp_c=args.temp_c,
+        pres_hpa=args.pres_hpa,
+        time_scale=args.time_scale,
+        delta_t_sec=args.delta_t_sec,
+        light_time=not args.no_light_time,
     )
 
 
