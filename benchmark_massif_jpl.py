@@ -66,7 +66,6 @@ def verifier_integrite_flux(chemin_json):
         print(f"[ERREUR] Corps manquants ou sans segments dans DATA : {manquants}", file=sys.stderr)
         sys.exit(1)
 
-    # Vérifie la validité et l'ordre des segments de chaque corps
     for nom in CORPS_REQUIS:
         segs = sorted(corps_map[nom], key=lambda s: float(s["t_start"]))
         for idx, s in enumerate(segs):
@@ -112,8 +111,6 @@ def executer_audit_precision(
     lat=43.284356,
     lon=5.358507,
     alt=49.8,
-    temp_c=None,
-    pres_hpa=None,
 ):
     try:
         ts = load.timescale()
@@ -124,6 +121,20 @@ def executer_audit_precision(
 
     earth = eph["earth"]
     station = earth + wgs84.latlon(lat, lon, elevation_m=alt)
+    lat_r = np.radians(lat)
+    lon_r = np.radians(lon)
+    east = np.array([-np.sin(lon_r), np.cos(lon_r), 0.0], dtype=np.float64)
+    north = np.array([
+        -np.sin(lat_r) * np.cos(lon_r),
+        -np.sin(lat_r) * np.sin(lon_r),
+        np.cos(lat_r),
+    ], dtype=np.float64)
+    up = np.array([
+        np.cos(lat_r) * np.cos(lon_r),
+        np.cos(lat_r) * np.sin(lon_r),
+        np.sin(lat_r),
+    ], dtype=np.float64)
+
     print(f"\n--- AUDIT DE PRÉCISION TOPOCENTRIQUE ({nb_points} POINTS / SEUIL {max_err_arcsec}\") ---")
     print(f"Station : lat={lat:.6f}°, lon={lon:.6f}°, alt={alt:.2f}m")
 
@@ -143,33 +154,14 @@ def executer_audit_precision(
         obs_gcrs_km = station.at(times_tt).position.km
         fit_topo_gcrs_km = fit_pos_gcrs - obs_gcrs_km
 
-        # Position topocentrique apparente de référence via Skyfield
+        # Comparaison géométrique sans réfraction pour isoler l'erreur Chebyshev / repère
         astrometric = station.at(times_tt).observe(eph[CIBLE_BSP[nom]])
-        if temp_c is not None and pres_hpa is not None:
-            alt_ref, az_ref, dist_ref = astrometric.apparent().altaz(temperature_C=temp_c, pressure_mbar=pres_hpa)
-        else:
-            alt_ref, az_ref, dist_ref = astrometric.apparent().altaz()
+        alt_ref, az_ref, dist_ref = astrometric.apparent().altaz()
 
-        # Conversion du vecteur topocentrique GCRS fit vers ITRS pour comparaison angulaire
         fit_topo_itrs = np.zeros_like(fit_topo_gcrs_km)
         for i in range(nb_points):
             g_pos = Geocentric(fit_topo_gcrs_km[:, i:i + 1] / AU_KM, t=times_tt[i])
             fit_topo_itrs[:, i] = g_pos.frame_xyz(itrs).km[:, 0]
-
-        # Vecteur unitaire de référence ITRS depuis (az_ref, alt_ref)
-        lat_r = np.radians(lat)
-        lon_r = np.radians(lon)
-        east = np.array([-np.sin(lon_r), np.cos(lon_r), 0.0], dtype=np.float64)
-        north = np.array([
-            -np.sin(lat_r) * np.cos(lon_r),
-            -np.sin(lat_r) * np.sin(lon_r),
-            np.cos(lat_r),
-        ], dtype=np.float64)
-        up = np.array([
-            np.cos(lat_r) * np.cos(lon_r),
-            np.cos(lat_r) * np.sin(lon_r),
-            np.sin(lat_r),
-        ], dtype=np.float64)
 
         az_r = np.radians(az_ref.degrees)
         el_r = np.radians(alt_ref.degrees)
@@ -206,8 +198,6 @@ def main():
     parser.add_argument("--lat", type=float, default=43.284356, help="Latitude station (°)")
     parser.add_argument("--lon", type=float, default=5.358507, help="Longitude station (°)")
     parser.add_argument("--alt", type=float, default=49.8, help="Altitude station (m)")
-    parser.add_argument("--temp-c", type=float, default=None, help="Température (°C) optionnelle")
-    parser.add_argument("--pres-hpa", type=float, default=None, help="Pression (hPa) optionnelle")
     args = parser.parse_args()
 
     _, corps_map = verifier_integrite_flux(args.json)
@@ -219,8 +209,6 @@ def main():
         lat=args.lat,
         lon=args.lon,
         alt=args.alt,
-        temp_c=args.temp_c,
-        pres_hpa=args.pres_hpa,
     )
 
 
