@@ -5,6 +5,8 @@ import numpy as np
 
 try:
     from skyfield.api import load, wgs84
+    from skyfield.framelib import itrs
+    from skyfield.positionlib import Geocentric
 except ImportError:
     print("[FATAL] Skyfield introuvable (`pip install skyfield numpy`).", file=sys.stderr)
     sys.exit(1)
@@ -144,7 +146,7 @@ def _evaluer_chebyshev_3d(seg, t_sec):
 
 
 def _refraction_standard_deg(el_deg, temp_c, pres_hpa):
-    """Réfraction atmosphérique approchée (Saemundsson/Bennett calibrée) en degrés."""
+    """Réfraction atmosphérique approchée en degrés (à interpréter avec prudence sous ~15° d'élévation)."""
     if el_deg <= -1.0:
         return 0.0
     el_eff = max(el_deg, 0.5)
@@ -153,8 +155,8 @@ def _refraction_standard_deg(el_deg, temp_c, pres_hpa):
     return float((r_arcmin * facteur_atm) / 60.0)
 
 
-def _evaluer_flux_topocentrique(flux_json_path, corps_cible, ts, eph, times, t_unix_sec, lat, lon, alt, temp_c, pres_hpa):
-    """Évalue flux_live.json avec temps-lumière et position topocentrique ITRS -> ENU."""
+def _evaluer_flux_topocentrique(flux_json_path, corps_cible, eph, times, t_unix_sec, lat, lon, alt, temp_c, pres_hpa):
+    """Évalue flux_live.json avec temps-lumière et projection topocentrique ITRS -> ENU."""
     with open(flux_json_path, "r", encoding="utf-8") as f:
         flux_data = json.load(f)
     segments = _extraire_segments_corps(flux_data, corps_cible)
@@ -162,15 +164,13 @@ def _evaluer_flux_topocentrique(flux_json_path, corps_cible, ts, eph, times, t_u
         raise ValueError(f"Aucun segment pour '{corps_cible}' dans {flux_json_path}.")
     segments_tries = sorted(segments, key=lambda s: float(s["t_start"]))
 
-    earth = eph["earth"]
-    station_itrs = wgs84.latlon(lat, lon, elevation_m=alt).itrs_xyz.au * AU_KM  # (3, N)
-
-    az_out = np.zeros(len(t_unix_sec), dtype=np.float64)
-    el_out = np.zeros(len(t_unix_sec), dtype=np.float64)
+    station = eph["earth"] + wgs84.latlon(lat, lon, elevation_m=alt)
+    n_pts = len(t_unix_sec)
+    az_out = np.zeros(n_pts, dtype=np.float64)
+    el_out = np.zeros(n_pts, dtype=np.float64)
 
     lat_r = np.radians(lat)
     lon_r = np.radians(lon)
-    # Vecteurs unitaires Est, Nord, Zénith en coordonnées ITRS (X, Y, Z)
     east = np.array([-np.sin(lon_r), np.cos(lon_r), 0.0], dtype=np.float64)
     north = np.array([
         -np.sin(lat_r) * np.cos(lon_r),
@@ -183,16 +183,12 @@ def _evaluer_flux_topocentrique(flux_json_path, corps_cible, ts, eph, times, t_u
         np.sin(lat_r),
     ], dtype=np.float64)
 
-    # Rotation GCRS -> ITRS via Skyfield (pom/era/nutation/précession)
-    gcrs_to_itrs = np.einsum("ij,jkn->ikn", wgs84.latlon(0.0, 0.0).itrs_xyz.rotation_at(times[0]) if False else np.eye(3), np.zeros((3, 3, len(times))))
-    _ = gcrs_to_itrs
-    # Utilise la transformation officielle de Skyfield vers ITRS à chaque instant
+    obs_gcrs_all_km = station.at(times).position.km
+
     for i, t_obs_sec in enumerate(t_unix_sec):
         t_single = times[i]
-        # Position géocentrique de l'observateur en GCRS (km)
-        obs_gcrs_km = (earth + wgs84.latlon(lat, lon, elevation_m=alt)).at(t_single).position.km
+        obs_gcrs_km = obs_gcrs_all_km[:, i]
 
-        # Temps lumière itératif sur les segments (t_emit = t_obs - tau)
         t_emit_sec = float(t_obs_sec)
         pos_astre_gcrs_km = None
         for _ in range(4):
@@ -204,12 +200,6 @@ def _evaluer_flux_topocentrique(flux_json_path, corps_cible, ts, eph, times, t_u
             t_emit_sec = float(t_obs_sec) - (dist_km / C_KM_S)
 
         topo_gcrs_km = pos_astre_gcrs_km - obs_gcrs_km
-        # Passage GCRS -> ITRS via l'orientation ITRS de la station à t_single
-        # On passe par le vecteur unitaire ITRS de la station pour récupérer la matrice GCRS->ITRS
-        _ = station_itrs
-        # Skyfield: position ITRS d'un vecteur GCRS via position_of / frame
-        from skyfield.positionlib import Geocentric
-        from skyfield.framelib import itrs
         vec_gcrs = Geocentric(topo_gcrs_km[:, None] / AU_KM, t=t_single)
         topo_itrs_km = vec_gcrs.frame_xyz(itrs).km[:, 0]
 
@@ -260,7 +250,7 @@ def executer_validation(
     if flux_json_path:
         t_unix = jd_vers_unix_sec(ts, jd_values, jd_scale)
         az_calc, alt_calc = _evaluer_flux_topocentrique(
-            flux_json_path, corps_cible, ts, eph, times, t_unix, lat, lon, alt, temp_c, pres_hpa
+            flux_json_path, corps_cible, eph, times, t_unix, lat, lon, alt, temp_c, pres_hpa
         )
         source_label = f"flux_live ({flux_json_path})"
     else:
@@ -338,4 +328,4 @@ if __name__ == "__main__":
         seuil_arcsec=args.seuil_arcsec,
         temp_c=args.temp_c,
         pres_hpa=args.pres_hpa,
-                            )
+    )
