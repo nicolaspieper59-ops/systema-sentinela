@@ -232,7 +232,6 @@ static bool collectFiniteNumbers(const JsonVal& v, size_t& count, size_t& nonFin
     }
 }
 
-// Extrait la liste de segments d'un corps (supporte DATA[corps] en Array ou en Object { segments: [...] })
 static const JsonVal* extractSegmentsArray(const JsonVal& bodyVal) {
     if (bodyVal.type == JsonVal::Array) {
         return &bodyVal;
@@ -245,12 +244,12 @@ static const JsonVal* extractSegmentsArray(const JsonVal& bodyVal) {
     return nullptr;
 }
 
-// Vérifie les segments Tchebychev (t_start/t_end ou t0/t1), leur ordre, continuité et couverture temporelle.
 static bool checkSegmentsAndCoverage(
     const JsonVal& bodyVal,
     const std::string& corpsName,
     bool hasTargetEpoch,
-    double targetEpoch
+    double targetEpoch,
+    bool strictGaps
 ) {
     const JsonVal* segs = extractSegmentsArray(bodyVal);
     if (!segs || segs->arr.empty()) {
@@ -281,7 +280,6 @@ static bool checkSegmentsAndCoverage(
             return false;
         }
 
-        // Vérifie la présence des coefficients Chebyshev cx, cy, cz
         const JsonVal* cx = findKeyCaseInsensitive(s, "cx");
         const JsonVal* cy = findKeyCaseInsensitive(s, "cy");
         const JsonVal* cz = findKeyCaseInsensitive(s, "cz");
@@ -300,9 +298,11 @@ static bool checkSegmentsAndCoverage(
     });
 
     for (size_t i = 1; i < intervals.size(); ++i) {
-        if (intervals[i].t0 - intervals[i - 1].t1 > 1e-3) {
-            std::cerr << "[AVERTISSEMENT] Discontinuité temporelle pour " << corpsName
-                      << " (" << (intervals[i].t0 - intervals[i - 1].t1) << " s)\n";
+        double gap = intervals[i].t0 - intervals[i - 1].t1;
+        if (gap > 1e-3) {
+            std::cerr << (strictGaps ? "[ERREUR] Discontinuité temporelle pour " : "[AVERTISSEMENT] Discontinuité temporelle pour ")
+                      << corpsName << " (" << gap << " s)\n";
+            if (strictGaps) return false;
         }
     }
 
@@ -318,7 +318,6 @@ static bool checkSegmentsAndCoverage(
     return true;
 }
 
-// Compare les sorties topocentriques calculées (--engine-out) avec une référence JSON (--ref) en arcsecondes.
 static bool validateTopocentricOutputs(
     const std::string& engineOutPath,
     const std::string& refPath,
@@ -413,7 +412,8 @@ bool validerFichierEphemerides(
     const std::string& cheminEngineOut,
     bool hasEpoch,
     double epochVal,
-    double maxArcsec
+    double maxArcsec,
+    bool strictGaps
 ) {
     std::cout << "==========================================================\n";
     std::cout << "  SYSTEMA SENTINELA — VALIDATEUR STRUCTURE & PRÉCISION (″) \n";
@@ -460,7 +460,7 @@ bool validerFichierEphemerides(
             std::cerr << "[ERREUR] Corps manquant dans DATA : " << corps << "\n";
             return false;
         }
-        if (!checkSegmentsAndCoverage(*bodyVal, corps, hasEpoch, epochVal)) {
+        if (!checkSegmentsAndCoverage(*bodyVal, corps, hasEpoch, epochVal, strictGaps)) {
             return false;
         }
     }
@@ -491,6 +491,7 @@ int main(int argc, char* argv[]) {
     bool hasEpoch = false;
     double epochVal = 0.0;
     double maxArcsec = 2.0;
+    bool strictGaps = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -508,10 +509,12 @@ int main(int argc, char* argv[]) {
             if (endPtr != nullptr && *endPtr == '\0' && std::isfinite(v) && v > 0.0) {
                 maxArcsec = v;
             }
+        } else if (arg == "--strict-gaps") {
+            strictGaps = true;
         } else if (arg[0] != '-') {
             cheminJson = arg;
         }
     }
 
-    return validerFichierEphemerides(cheminJson, cheminRef, cheminEngineOut, hasEpoch, epochVal, maxArcsec) ? 0 : 1;
+    return validerFichierEphemerides(cheminJson, cheminRef, cheminEngineOut, hasEpoch, epochVal, maxArcsec, strictGaps) ? 0 : 1;
 }
