@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """
 SYSTEMA SENTINELA — BENCHMARK DE VALIDATION MASSIF & AUDIT MÉTROLOGIQUE
-Vérifie la structure de flux_live.json, l'évaluation des segments Tchebychev,
-et l'écart angulaire (en arcsecondes) face au noyau JPL BSP.
+Vérifie la structure de flux_live.json, la continuité des segments Tchebychev,
+et l'écart angulaire topocentrique (en arcsecondes) face au noyau JPL BSP.
 """
 
 import argparse
 import json
 import sys
 import numpy as np
-from skyfield.api import load
+from skyfield.api import load, wgs84
+from skyfield.framelib import itrs
+from skyfield.positionlib import Geocentric
 
 CORPS_REQUIS = [
     "soleil", "lune", "mercure", "venus", "mars",
@@ -28,12 +30,22 @@ CIBLE_BSP = {
     "neptune": "neptune barycenter",
 }
 
+UNIX_EPOCH_JD = 2440587.5
+AU_KM = 149597870.7
+
 
 def _normaliser_corps_map(data):
     raw = data.get("DATA") if isinstance(data, dict) and isinstance(data.get("DATA"), dict) else data.get("corps", data)
     if not isinstance(raw, dict):
         return {}
-    return {str(k).strip().lower(): v for k, v in raw.items()}
+    out = {}
+    for k, v in raw.items():
+        key = str(k).strip().lower()
+        if isinstance(v, list):
+            out[key] = v
+        elif isinstance(v, dict) and isinstance(v.get("segments"), list):
+            out[key] = v["segments"]
+    return out
 
 
 def verifier_integrite_flux(chemin_json):
@@ -49,12 +61,27 @@ def verifier_integrite_flux(chemin_json):
         sys.exit(1)
 
     corps_map = _normaliser_corps_map(data)
-    manquants = [c for c in CORPS_REQUIS if c not in corps_map or not isinstance(corps_map[c], list) or len(corps_map[c]) == 0]
+    manquants = [c for c in CORPS_REQUIS if c not in corps_map or len(corps_map[c]) == 0]
     if manquants:
         print(f"[ERREUR] Corps manquants ou sans segments dans DATA : {manquants}", file=sys.stderr)
         sys.exit(1)
 
-    print(f"[OK] Structure JSON validée ({len(CORPS_REQUIS)} corps canoniques avec segments).")
+    # Vérifie la validité et l'ordre des segments de chaque corps
+    for nom in CORPS_REQUIS:
+        segs = sorted(corps_map[nom], key=lambda s: float(s["t_start"]))
+        for idx, s in enumerate(segs):
+            t0 = float(s["t_start"])
+            t1 = float(s["t_end"])
+            if not (np.isfinite(t0) and np.isfinite(t1)) or t1 <= t0:
+                print(f"[ERREUR] Segment invalide pour {nom} (t_start={t0}, t_end={t1}).", file=sys.stderr)
+                sys.exit(1)
+            if idx > 0:
+                prev_end = float(segs[idx - 1]["t_end"])
+                if abs(t0 - prev_end) > 1e-3:
+                    print(f"[AVERTISSEMENT] Écart inter-segments pour {nom} : {t0 - prev_end:.6f} s entre {prev_end} et {t0}.")
+        corps_map[nom] = segs
+
+    print(f"[OK] Structure JSON et segments validés ({len(CORPS_REQUIS)} corps canoniques).")
     return data, corps_map
 
 
@@ -62,8 +89,6 @@ def _evaluer_segment_pos_km(seg, t_sec):
     t0 = float(seg["t_start"])
     t1 = float(seg["t_end"])
     denom = t1 - t0
-    if denom <= 0.0:
-        raise ValueError("Segment Tchebychev invalide (t_end <= t_start).")
     u = np.clip((2.0 * t_sec - (t0 + t1)) / denom, -1.0, 1.0)
     return np.vstack([
         np.polynomial.chebyshev.chebval(u, seg["cx"]),
@@ -72,7 +97,24 @@ def _evaluer_segment_pos_km(seg, t_sec):
     ])
 
 
-def executer_audit_precision(corps_map, bsp_path="de440s.bsp", max_err_arcsec=1.0, nb_points=100):
+def _ecart_angulaire_vecteurs_arcsec(v1, v2):
+    n1 = np.linalg.norm(v1, axis=0)
+    n2 = np.linalg.norm(v2, axis=0)
+    cos_ang = np.clip(np.sum(v1 * v2, axis=0) / (n1 * n2), -1.0, 1.0)
+    return np.degrees(np.arccos(cos_ang)) * 3600.0
+
+
+def executer_audit_precision(
+    corps_map,
+    bsp_path="de440s.bsp",
+    max_err_arcsec=1.0,
+    nb_points=100,
+    lat=43.284356,
+    lon=5.358507,
+    alt=49.8,
+    temp_c=None,
+    pres_hpa=None,
+):
     try:
         ts = load.timescale()
         eph = load(bsp_path)
@@ -81,7 +123,9 @@ def executer_audit_precision(corps_map, bsp_path="de440s.bsp", max_err_arcsec=1.
         sys.exit(1)
 
     earth = eph["earth"]
-    print(f"\n--- AUDIT DE PRÉCISION TCHEBYCHEV ({nb_points} POINTS / SEuil {max_err_arcsec}\") ---")
+    station = earth + wgs84.latlon(lat, lon, elevation_m=alt)
+    print(f"\n--- AUDIT DE PRÉCISION TOPOCENTRIQUE ({nb_points} POINTS / SEUIL {max_err_arcsec}\") ---")
+    print(f"Station : lat={lat:.6f}°, lon={lon:.6f}°, alt={alt:.2f}m")
 
     pire_erreur_globale = 0.0
     for nom in CORPS_REQUIS:
@@ -90,44 +134,94 @@ def executer_audit_precision(corps_map, bsp_path="de440s.bsp", max_err_arcsec=1.
         t_max = max(float(s["t_end"]) for s in segments)
         t_samples = np.linspace(t_min, t_max, nb_points)
 
-        fit_pos = np.full((3, nb_points), np.nan)
+        fit_pos_gcrs = np.full((3, nb_points), np.nan)
         for idx, t_val in enumerate(t_samples):
             seg = next((s for s in segments if float(s["t_start"]) <= t_val <= float(s["t_end"])), segments[-1])
-            fit_pos[:, idx] = _evaluer_segment_pos_km(seg, t_val)[:, 0]
+            fit_pos_gcrs[:, idx] = _evaluer_segment_pos_km(seg, t_val)[:, 0]
 
-        times_tt = ts.tt_jd((t_samples / 86400.0) + 2440587.5)
-        ref_pos = earth.at(times_tt).observe(eph[CIBLE_BSP[nom]]).position.km
+        times_tt = ts.tt_jd((t_samples / 86400.0) + UNIX_EPOCH_JD)
+        obs_gcrs_km = station.at(times_tt).position.km
+        fit_topo_gcrs_km = fit_pos_gcrs - obs_gcrs_km
 
-        if np.isnan(fit_pos).any() or np.isnan(ref_pos).any():
+        # Position topocentrique apparente de référence via Skyfield
+        astrometric = station.at(times_tt).observe(eph[CIBLE_BSP[nom]])
+        if temp_c is not None and pres_hpa is not None:
+            alt_ref, az_ref, dist_ref = astrometric.apparent().altaz(temperature_C=temp_c, pressure_mbar=pres_hpa)
+        else:
+            alt_ref, az_ref, dist_ref = astrometric.apparent().altaz()
+
+        # Conversion du vecteur topocentrique GCRS fit vers ITRS pour comparaison angulaire
+        fit_topo_itrs = np.zeros_like(fit_topo_gcrs_km)
+        for i in range(nb_points):
+            g_pos = Geocentric(fit_topo_gcrs_km[:, i:i + 1] / AU_KM, t=times_tt[i])
+            fit_topo_itrs[:, i] = g_pos.frame_xyz(itrs).km[:, 0]
+
+        # Vecteur unitaire de référence ITRS depuis (az_ref, alt_ref)
+        lat_r = np.radians(lat)
+        lon_r = np.radians(lon)
+        east = np.array([-np.sin(lon_r), np.cos(lon_r), 0.0], dtype=np.float64)
+        north = np.array([
+            -np.sin(lat_r) * np.cos(lon_r),
+            -np.sin(lat_r) * np.sin(lon_r),
+            np.cos(lat_r),
+        ], dtype=np.float64)
+        up = np.array([
+            np.cos(lat_r) * np.cos(lon_r),
+            np.cos(lat_r) * np.sin(lon_r),
+            np.sin(lat_r),
+        ], dtype=np.float64)
+
+        az_r = np.radians(az_ref.degrees)
+        el_r = np.radians(alt_ref.degrees)
+        ref_dir_itrs = (
+            np.cos(el_r) * np.sin(az_r)[None, :] * east[:, None]
+            + np.cos(el_r) * np.cos(az_r)[None, :] * north[:, None]
+            + np.sin(el_r)[None, :] * up[:, None]
+        )
+
+        if np.isnan(fit_topo_itrs).any() or np.isnan(ref_dir_itrs).any():
             print(f"[FATAL] Valeurs NaN détectées pour {nom}.", file=sys.stderr)
             sys.exit(1)
 
-        n_fit = np.linalg.norm(fit_pos, axis=0)
-        n_ref = np.linalg.norm(ref_pos, axis=0)
-        cos_ang = np.clip(np.sum(fit_pos * ref_pos, axis=0) / (n_fit * n_ref), -1.0, 1.0)
-        err_arcsec = float(np.max(np.degrees(np.arccos(cos_ang)) * 3600.0))
+        err_vec = _ecart_angulaire_vecteurs_arcsec(fit_topo_itrs, ref_dir_itrs)
+        err_arcsec = float(np.max(err_vec))
         pire_erreur_globale = max(pire_erreur_globale, err_arcsec)
 
         statut = "OK" if err_arcsec <= max_err_arcsec else "DEPASSEMENT"
-        print(f" -> {nom:<8} | Err max: {err_arcsec:.4f}\" | Dist. moy: {np.mean(n_ref)/149597870.7:.4f} UA | {statut}")
+        print(f" -> {nom:<8} | Err max topo: {err_arcsec:.4f}\" | Dist. moy: {np.mean(dist_ref.au):.4f} UA | {statut}")
         if err_arcsec > max_err_arcsec:
             print(f"[ERREUR] {nom} dépasse le seuil de {max_err_arcsec}\" ({err_arcsec:.4f}\").", file=sys.stderr)
             sys.exit(1)
 
     print("-------------------------------------------------------------")
-    print(f"OK : Pire erreur mesurée = {pire_erreur_globale:.4f}\" (seuil <= {max_err_arcsec}\").")
+    print(f"OK : Pire erreur topocentrique = {pire_erreur_globale:.4f}\" (seuil <= {max_err_arcsec}\").")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Benchmark CI/CD Systema Sentinela")
+    parser = argparse.ArgumentParser(description="Benchmark CI/CD Systema Sentinela (Topocentrique)")
     parser.add_argument("--json", type=str, default="flux_live.json", help="Fichier flux_live.json")
     parser.add_argument("--bsp", type=str, default="de440s.bsp", help="Noyau JPL BSP")
     parser.add_argument("--max-arcsec", type=float, default=1.0, help="Seuil maximal d'erreur en arcsecondes")
     parser.add_argument("--points", type=int, default=100, help="Nombre de points de contrôle par corps")
+    parser.add_argument("--lat", type=float, default=43.284356, help="Latitude station (°)")
+    parser.add_argument("--lon", type=float, default=5.358507, help="Longitude station (°)")
+    parser.add_argument("--alt", type=float, default=49.8, help="Altitude station (m)")
+    parser.add_argument("--temp-c", type=float, default=None, help="Température (°C) optionnelle")
+    parser.add_argument("--pres-hpa", type=float, default=None, help="Pression (hPa) optionnelle")
     args = parser.parse_args()
 
     _, corps_map = verifier_integrite_flux(args.json)
-    executer_audit_precision(corps_map, bsp_path=args.bsp, max_err_arcsec=args.max_arcsec, nb_points=args.points)
+    executer_audit_precision(
+        corps_map,
+        bsp_path=args.bsp,
+        max_err_arcsec=args.max_arcsec,
+        nb_points=args.points,
+        lat=args.lat,
+        lon=args.lon,
+        alt=args.alt,
+        temp_c=args.temp_c,
+        pres_hpa=args.pres_hpa,
+    )
 
 
 if __name__ == "__main__":
