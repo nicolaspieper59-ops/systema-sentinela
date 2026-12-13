@@ -16,6 +16,11 @@ on:
       - '.github/workflows/**'
       - 'finals2000A.all'
   workflow_dispatch:
+    inputs:
+      jours:
+        description: 'Horizon de calcul en jours (ex. 7, 30, 365)'
+        required: false
+        default: '7.0'
 
 concurrency:
   group: "pages-${{ github.ref_name }}"
@@ -99,7 +104,7 @@ jobs:
       - name: Compilation C++ & SOFA vers WebAssembly (Wasm)
         run: |
           SRC_FILE=""
-          for candidate in astro_engine.cpp src/astro_engine.cpp astronomie.cpp src/astronomie.cpp; do
+          for candidate in gemini-code-1797088838333_4.cpp astro_engine.cpp src/astro_engine.cpp astronomie.cpp src/astronomie.cpp; do
             if [ -f "$candidate" ]; then
               SRC_FILE="$candidate"
               break
@@ -127,7 +132,7 @@ jobs:
           em++ "$SRC_FILE" build_sofa/*.o -O3 -std=c++17 \
             -I lib/sofa/src -I src/ \
             -s WASM=1 -s FORCE_FILESYSTEM=1 -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_calculerOndulationGeoid','_chargerCoefficientsEGM','_tailleAstroInputParams','_tailleAstroResult','_offsetGumUncertaintyBudget','_offsetAstroResult','_malloc','_free']" \
+            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_calculerOndulationGeoid','_chargerCoefficientsEGM','_tailleAstroInputParams','_tailleAstroResult','_offsetGumUncertaintyBudget','_offsetMetrologyTelemetry','_offsetAstroResult','_malloc','_free']" \
             -s EXPORTED_RUNTIME_METHODS="['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']" \
             -o wasm_astronomie.js
 
@@ -196,7 +201,7 @@ jobs:
       - name: Execution de l'extracteur multiphysique
         run: |
           SCRIPT_PY=""
-          for candidate in dynamic_multiphysics_engine.py "dynamic_multiphysics_engine (11).py" generateur_tchebychev.py; do
+          for candidate in gemini-code-1797088751260_4.py dynamic_multiphysics_engine.py "dynamic_multiphysics_engine (11).py" generateur_tchebychev.py; do
             if [ -f "$candidate" ]; then
               SCRIPT_PY="$candidate"
               break
@@ -211,10 +216,11 @@ jobs:
           fi
           echo "Execution de $SCRIPT_PY"
 
+          JOURS_VAL="${{ github.event.inputs.jours || '7.0' }}"
           python3 "$SCRIPT_PY" \
             --bsp de440s.bsp \
             --out flux_live.json \
-            --jours 7.0 \
+            --jours "$JOURS_VAL" \
             --lat 43.284356 \
             --lon 5.358507 \
             --alt 49.81 \
@@ -266,14 +272,21 @@ jobs:
       - name: Assemblage du site Web
         run: |
           mkdir -p public_site
-          HTML_SRC=$([ -f "index.html" ] && echo "index.html" || echo "index (38).html")
-          WORKER_SRC=$([ -f "worker.js" ] && echo "worker.js" || echo "worker (12) (3).js")
-          if [ ! -f "$HTML_SRC" ] || [ ! -f "$WORKER_SRC" ]; then
-            echo "Fichier HTML ou Worker introuvable ($HTML_SRC / $WORKER_SRC)." >&2
+          HTML_SRC=""
+          for f in index.html index_v22_12.html "index (38).html"; do
+            [ -f "$f" ] && HTML_SRC="$f" && break
+          done
+          WORKER_SRC=""
+          for f in worker.js worker_v22_12.js "worker (12) (3).js"; do
+            [ -f "$f" ] && WORKER_SRC="$f" && break
+          done
+          if [ -z "$HTML_SRC" ] || [ -z "$WORKER_SRC" ]; then
+            echo "Fichier HTML ou Worker introuvable." >&2
             exit 1
           fi
           cp -f "$HTML_SRC" public_site/index.html
           cp -f "$WORKER_SRC" public_site/worker.js
+          [ -f "worker_v22_12.js" ] && cp -f worker_v22_12.js public_site/
           cp -f manifest.json sw.js three.min.js public_site/ 2>/dev/null || true
           cp -rf textures public_site/ 2>/dev/null || true
           cp -f wasm_astronomie.js wasm_astronomie.wasm flux_live.json finals2000A.all public_site/
