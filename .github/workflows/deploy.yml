@@ -1,308 +1,177 @@
-name: Pipeline Ephemerides DE440s & Wasm Build (Optimized)
+name: Build & Deploy Systema Sentinela (WASM + JPL + Cloudflare)
 
 on:
-  schedule:
-    - cron: '0 2 * * *'
   push:
-    branches: [ main, master ]
-    paths:
-      - 'src/**'
-      - '*.cpp'
-      - '*.c'
-      - '*.h'
-      - '*.py'
-      - '*.js'
-      - '*.html'
-      - '.github/workflows/**'
-      - 'finals2000A.all'
+    branches:
+      - main
+  schedule:
+    - cron: '0 */6 * * *'
   workflow_dispatch:
-    inputs:
-      jours:
-        description: 'Horizon de calcul en jours (ex. 7, 30, 365)'
-        required: false
-        default: '7.0'
-
-concurrency:
-  group: "pages-${{ github.ref_name }}"
-  cancel-in-progress: true
-
-permissions:
-  contents: write
-  pull-requests: write
-  pages: write
-  id-token: write
 
 jobs:
-  build-wasm:
+  build-and-deploy:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Cloner le depot
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configurer Emscripten SDK
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: 3.1.64
-          actions-cache-folder: 'emsdk-cache'
-
-      - name: Cache des objets de compilation SOFA/Wasm
-        uses: actions/cache@v4
-        with:
-          path: |
-            build_sofa/
-            lib/sofa/
-          key: sofa-wasm-v4-${{ hashFiles('*.cpp', 'src/*.cpp', '.github/workflows/*.yml') }}
-          restore-keys: |
-            sofa-wasm-v4-
-
-      - name: Preparation de la bibliotheque SOFA C / ERFA
-        run: |
-          rm -rf lib/sofa
-          mkdir -p lib/sofa/src
-          GIT_TERMINAL_PROMPT=0 git clone --depth 1 --branch v2.0.1.1 https://github.com/liberfa/erfa.git lib/sofa_repo || \
-          GIT_TERMINAL_PROMPT=0 git clone --depth 1 https://github.com/liberfa/erfa.git lib/sofa_repo
-          cp -r lib/sofa_repo/src/* lib/sofa/src/
-          rm -rf lib/sofa_repo
-
-          if [ -f "lib/sofa/src/erfa.h" ]; then
-            cat << 'EOF' > lib/sofa/src/sofa.h
-          #ifndef SOFA_ERFA_SHIM_H
-          #define SOFA_ERFA_SHIM_H
-          #include "erfa.h"
-          #define iauObl06   eraObl06
-          #define iauGmst06  eraGmst06
-          #define iauEe06a   eraEe06a
-          #define iauGst06a  eraGst06a
-          #define iauPnm06a  eraPnm06a
-          #define iauFw2m    eraFw2m
-          #define iauSp00    eraSp00
-          #define iauPom00   eraPom00
-          #define iauPn      eraPn
-          #define iauRxp     eraRxp
-          #define iauTrxp    eraTrxp
-          #define iauC2s     eraC2s
-          #define iauHd2ae   eraHd2ae
-          #define iauAnp     eraAnp
-          #define iauAnpm    eraAnpm
-          #define iauAb      eraAb
-          #define iauRefco   eraRefco
-          #define iauC2t06a  eraC2t06a
-          #define iauC2i06a  eraC2i06a
-          #define iauEo06a   eraEo06a
-          #define iauEra00   eraEra00
-          #define iauLd      eraLd
-          #endif
-          EOF
-          fi
-
-          if [ -f "lib/sofa/src/erfam.h" ]; then
-            echo '#include "erfam.h"' > lib/sofa/src/sofam.h
-          else
-            touch lib/sofa/src/sofam.h
-          fi
-
-      - name: Compilation C++ & SOFA vers WebAssembly (Wasm)
-        run: |
-          SRC_FILE=""
-          for candidate in gemini-code-1797088838333_4.cpp astro_engine.cpp src/astro_engine.cpp astronomie.cpp src/astronomie.cpp; do
-            if [ -f "$candidate" ]; then
-              SRC_FILE="$candidate"
-              break
-            fi
-          done
-          if [ -z "$SRC_FILE" ]; then
-            SRC_FILE=$(find . -maxdepth 2 -name "*.cpp" | head -n 1)
-          fi
-          if [ -z "$SRC_FILE" ] || [ ! -f "$SRC_FILE" ]; then
-            echo "Aucun fichier source C++ trouve." >&2
-            exit 1
-          fi
-          echo "Compilation de $SRC_FILE"
-
-          mkdir -p build_sofa
-          for f in lib/sofa/src/*.c; do
-            [ -f "$f" ] || continue
-            [[ "$f" == *"erfaversion.c"* || "$f" == *"/t_"* ]] && continue
-            obj="build_sofa/$(basename "${f%.c}.o")"
-            if [ ! -f "$obj" ]; then
-              emcc -c "$f" -O3 -I lib/sofa/src -I src/ -o "$obj"
-            fi
-          done
-
-          em++ "$SRC_FILE" build_sofa/*.o -O3 -std=c++17 \
-            -I lib/sofa/src -I src/ \
-            -s WASM=1 -s FORCE_FILESYSTEM=1 -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS="['_creerContextePersistant','_detruireContextePersistant','_executerCalculOptime','_calculerDepuisECEFStructure','_calculerParametresSiderauxEtSolaires','_calculerOndulationGeoideEGM','_calculerOndulationGeoid','_chargerCoefficientsEGM','_tailleAstroInputParams','_tailleAstroResult','_offsetGumUncertaintyBudget','_offsetMetrologyTelemetry','_offsetAstroResult','_malloc','_free']" \
-            -s EXPORTED_RUNTIME_METHODS="['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']" \
-            -o wasm_astronomie.js
-
-      - name: Sauvegarde des artefacts Wasm
-        uses: actions/upload-artifact@v4
-        with:
-          name: compiled-wasm
-          path: |
-            wasm_astronomie.js
-            wasm_astronomie.wasm
-
-  extract-data:
-    needs: [build-wasm]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Cloner le depot
-        uses: actions/checkout@v4
-
-      - name: Recuperer les binaires Wasm compiles
-        uses: actions/download-artifact@v4
-        with:
-          name: compiled-wasm
-
-      - name: Configurer Python 3.11
+      - name: Setup Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Installer les dependances Python
-        run: pip install numpy skyfield
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy skyfield
 
-      - name: Cache du noyau JPL DE440s
-        uses: actions/cache@v4
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
         with:
-          path: de440s.bsp
-          key: de440s-bsp-kernel-v1
+          version: '3.1.56'
 
-      - name: Telechargement des donnees de reference IERS & JPL
+      - name: Download & Build IAU SOFA C Library
         run: |
-          python3 -c "
-          import os, shutil, urllib.request
+          set -euo pipefail
+          mkdir -p sofa_build
+          cd sofa_build
+          curl -fL "https://www.iausofa.org/2023_1011_C/sofa_c-20231011.tar.gz" -o sofa_c.tar.gz
+          tar -xzf sofa_c.tar.gz
+          SRC_DIR=$(find . -type d -name "src" | head -n 1)
+          test -n "$SRC_DIR"
+          cd "$SRC_DIR"
+          emcc -O3 -c *.c
+          emar rcs ../../libsofa.a *.o
+          cp sofa.h sofam.h ../../
+          cd ../..
 
-          if os.path.exists('finals2000A.all') and os.path.getsize('finals2000A.all') < 1000:
-              os.remove('finals2000A.all')
-
-          url_iers = 'https://datacenter.iers.org/data/latest/finals2000A.all'
-          try:
-              req = urllib.request.Request(url_iers, headers={'User-Agent': 'SystemaSentinela/1.0'})
-              with urllib.request.urlopen(req, timeout=15) as resp, open('finals2000A.all.tmp', 'wb') as out:
-                  shutil.copyfileobj(resp, out)
-              if os.path.getsize('finals2000A.all.tmp') >= 1000:
-                  os.replace('finals2000A.all.tmp', 'finals2000A.all')
-                  print('IERS mis a jour :', os.path.getsize('finals2000A.all'), 'octets')
-              else:
-                  os.remove('finals2000A.all.tmp')
-          except Exception as e:
-              if os.path.exists('finals2000A.all.tmp'):
-                  os.remove('finals2000A.all.tmp')
-              print(f'Avertissement IERS (repli fichier local si present) : {e}')
-
-          url_bsp = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp'
-          if not os.path.exists('de440s.bsp') or os.path.getsize('de440s.bsp') < 10000000:
-              urllib.request.urlretrieve(url_bsp, 'de440s.bsp')
-          "
-
-      - name: Execution de l'extracteur multiphysique
+      - name: Compile C++ Astro Engine to WebAssembly
         run: |
-          SCRIPT_PY=""
-          for candidate in gemini-code-1797088751260_4.py dynamic_multiphysics_engine.py "dynamic_multiphysics_engine (11).py" generateur_tchebychev.py; do
+          set -euo pipefail
+          mkdir -p public_site
+
+          CPP_SRC=""
+          for candidate in "src/astro_engine.cpp" "astro_engine.cpp"; do
             if [ -f "$candidate" ]; then
-              SCRIPT_PY="$candidate"
+              CPP_SRC="$candidate"
               break
             fi
           done
-          if [ -z "$SCRIPT_PY" ]; then
-            SCRIPT_PY=$(find . -maxdepth 2 -name "*.py" ! -name "valider_horizons.py" | head -n 1)
-          fi
-          if [ -z "$SCRIPT_PY" ] || [ ! -f "$SCRIPT_PY" ]; then
-            echo "Aucun script Python extracteur trouve." >&2
+          if [ -z "$CPP_SRC" ]; then
+            echo "Erreur : fichier source C++ introuvable (src/astro_engine.cpp ou astro_engine.cpp)."
             exit 1
           fi
-          echo "Execution de $SCRIPT_PY"
+          echo "Compilation C++ depuis : $CPP_SRC"
 
-          JOURS_VAL="${{ github.event.inputs.jours || '7.0' }}"
-          python3 "$SCRIPT_PY" \
-            --bsp de440s.bsp \
-            --out flux_live.json \
-            --jours "$JOURS_VAL" \
-            --lat 43.284356 \
-            --lon 5.358507 \
-            --alt 49.81 \
-            --finals finals2000A.all
+          em++ -O3 -std=c++17 "$CPP_SRC" sofa_build/libsofa.a -Isofa_build \
+            -s WASM=1 \
+            -s MODULARIZE=0 \
+            -s ALLOW_MEMORY_GROWTH=1 \
+            -s INITIAL_MEMORY=33554432 \
+            -s EXPORTED_FUNCTIONS='["_malloc","_free","_obtenirAdresseContextePersistant","_offsetAstroInputParams","_offsetAstroResult","_offsetMetrologyTelemetry","_offsetGumUncertaintyBudget","_chargerTableHarmoniqueEGM","_calculerOndulationGeoideEGM","_calculerParametresSiderauxEtSolaires","_evaluerPolynomeTchebychev","_calculerDepuisECEFStructure"]' \
+            -s EXPORTED_RUNTIME_METHODS='["HEAPF64","HEAP32","HEAPU8","stringToUTF8","lengthBytesUTF8"]' \
+            -o public_site/astro_engine.js
 
-      - name: Sauvegarde des donnees dynamiques (Flux & IERS)
-        uses: actions/upload-artifact@v4
-        with:
-          name: dynamic-data
-          path: |
-            flux_live.json
-            finals2000A.all
-
-      - name: Creer une Pull Request automatique (Wasm + Flux Live)
-        uses: peter-evans/create-pull-request@v6
-        with:
-          token: ${{ secrets.ACTIONS_PAT || secrets.GITHUB_TOKEN }}
-          commit-message: "chore(astro): mise a jour automatique des binaires Wasm et du flux live [skip ci]"
-          title: "Mise a jour automatique : Wasm & Flux Live DE440s"
-          body: "Mise a jour synchronisee des binaires WebAssembly, du fichier IERS et du fichier flux_live.json."
-          branch: update-systema-release
-          branch-suffix: timestamp
-          delete-branch: true
-          base: ${{ github.ref_name }}
-          add-paths: |
-            wasm_astronomie.wasm
-            wasm_astronomie.js
-            flux_live.json
-            finals2000A.all
-        continue-on-error: true
-
-  deploy-pages:
-    needs: [build-wasm, extract-data]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Cloner le depot
-        uses: actions/checkout@v4
-
-      - name: Recuperer les binaires Wasm compiles
-        uses: actions/download-artifact@v4
-        with:
-          name: compiled-wasm
-
-      - name: Recuperer les donnees dynamiques
-        uses: actions/download-artifact@v4
-        with:
-          name: dynamic-data
-
-      - name: Assemblage du site Web
+      - name: Generate Live JPL DE440s Chebyshev Ephemeris (flux_live.json)
         run: |
-          mkdir -p public_site
-          HTML_SRC=""
-          for f in index.html index_v22_12.html "index (38).html"; do
-            [ -f "$f" ] && HTML_SRC="$f" && break
+          set -euo pipefail
+          PY_SRC=""
+          for candidate in "dynamic_multiphysics_engine.py" "src/dynamic_multiphysics_engine.py"; do
+            if [ -f "$candidate" ]; then
+              PY_SRC="$candidate"
+              break
+            fi
           done
-          WORKER_SRC=""
-          for f in worker.js worker_v22_12.js "worker (12) (3).js"; do
-            [ -f "$f" ] && WORKER_SRC="$f" && break
-          done
-          if [ -z "$HTML_SRC" ] || [ -z "$WORKER_SRC" ]; then
-            echo "Fichier HTML ou Worker introuvable." >&2
+          if [ -z "$PY_SRC" ]; then
+            echo "Erreur : script Python introuvable."
             exit 1
           fi
-          cp -f "$HTML_SRC" public_site/index.html
-          cp -f "$WORKER_SRC" public_site/worker.js
-          [ -f "worker_v22_12.js" ] && cp -f worker_v22_12.js public_site/
-          cp -f manifest.json sw.js three.min.js public_site/ 2>/dev/null || true
-          cp -rf textures public_site/ 2>/dev/null || true
-          cp -f wasm_astronomie.js wasm_astronomie.wasm flux_live.json finals2000A.all public_site/
+          echo "Génération éphémérides depuis : $PY_SRC"
+          python "$PY_SRC"
+          test -f flux_live.json
+          cp flux_live.json public_site/flux_live.json
 
-      - name: Preparation de l'artefact GitHub Pages
-        uses: actions/upload-pages-artifact@v4
+      - name: Assemble Static Web Assets
+        run: |
+          set -euo pipefail
+          mkdir -p public_site
+
+          HTML_SRC=""
+          for candidate in "index.html" "src/index.html"; do
+            if [ -f "$candidate" ]; then
+              HTML_SRC="$candidate"
+              break
+            fi
+          done
+
+          WORKER_SRC=""
+          for candidate in "worker.js" "src/worker.js"; do
+            if [ -f "$candidate" ]; then
+              WORKER_SRC="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$HTML_SRC" ] || [ -z "$WORKER_SRC" ]; then
+            echo "Erreur : index.html ou worker.js introuvable."
+            exit 1
+          fi
+
+          echo "Copie HTML : $HTML_SRC -> public_site/index.html"
+          echo "Copie Worker : $WORKER_SRC -> public_site/worker.js"
+          cp "$HTML_SRC" public_site/index.html
+          cp "$WORKER_SRC" public_site/worker.js
+
+          for asset in "three.min.js" "WMM2025.COF" "manifest.json" "sw.js"; do
+            if [ -f "$asset" ]; then
+              cp "$asset" "public_site/$asset"
+            fi
+          done
+
+          if [ -d "textures" ]; then
+            cp -r textures public_site/
+          fi
+
+      - name: Verify Build Artifacts & Schema Gate
+        run: |
+          set -euo pipefail
+          for f in \
+            "public_site/index.html" \
+            "public_site/worker.js" \
+            "public_site/astro_engine.js" \
+            "public_site/astro_engine.wasm" \
+            "public_site/flux_live.json"
+          do
+            test -s "$f" || { echo "Artefact manquant ou vide : $f"; exit 1; }
+          done
+
+          python - << 'EOF'
+          import json
+
+          with open("public_site/flux_live.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          assert isinstance(data, dict), "flux_live.json doit être un objet JSON"
+          assert "ALMANACH" in data and "DATA" in data, "Clés ALMANACH ou DATA manquantes"
+
+          almanach = data["ALMANACH"]
+          assert almanach.get("time_scale") == "TT", f"Échelle temporelle inattendue : {almanach.get('time_scale')}"
+
+          err = almanach.get("controle_fit_max_arcsec")
+          assert isinstance(err, (int, float)), "controle_fit_max_arcsec manquant ou non numérique"
+          assert err < 0.05, f"Erreur d'ajustement polynomial au-dessus du seuil : {err} arcsec"
+
+          assert isinstance(data["DATA"], dict) and len(data["DATA"]) > 0, "DATA vide"
+          print(f"Vérification OK : time_scale={almanach.get('time_scale')}, erreur_fit_max={err:.6f} arcsec")
+          EOF
+
+      - name: Deploy to Cloudflare Pages
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        uses: cloudflare/pages-action@v1
         with:
-          path: 'public_site'
-
-  deploy:
-    needs: deploy-pages
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploiement vers GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          projectName: systema-sentinela
+          directory: public_site
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
