@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           mkdir -p sofa_build
           cd sofa_build
-          curl -fL "https://www.iausofa.org/2023_1011_C/sofa_c-20231011.tar.gz" -o sofa_c.tar.gz
+          curl -fL --retry 3 --retry-delay 5 "https://www.iausofa.org/2023_1011_C/sofa_c-20231011.tar.gz" -o sofa_c.tar.gz
           tar -xzf sofa_c.tar.gz
           SRC_DIR=$(find . -type d -name "src" | head -n 1)
           test -n "$SRC_DIR"
@@ -89,7 +89,7 @@ jobs:
           fi
           echo "Génération éphémérides depuis : $PY_SRC"
           python "$PY_SRC"
-          test -f flux_live.json
+          test -s flux_live.json
           cp flux_live.json public_site/flux_live.json
 
       - name: Assemble Static Web Assets
@@ -163,6 +163,9 @@ jobs:
           assert err < 0.05, f"Erreur d'ajustement polynomial au-dessus du seuil : {err} arcsec"
 
           assert isinstance(data["DATA"], dict) and len(data["DATA"]) > 0, "DATA vide"
+          for corps, segments in data["DATA"].items():
+              assert isinstance(segments, list) and len(segments) > 0, f"Aucun segment pour {corps}"
+
           print(f"Vérification OK : time_scale={almanach.get('time_scale')}, erreur_fit_max={err:.6f} arcsec")
           EOF
 
