@@ -108,7 +108,6 @@ def fitter_polynome_tchebychev(t_nodes_sec, valeurs_1d, deg=DEGRE_TCHEBYCHEV):
     t1 = float(t_nodes_sec[-1])
     if t1 <= t0:
         raise ValueError("Fenêtre temporelle Tchebychev invalide (t1 <= t0).")
-    # Nœuds de Chebyshev-Gauss-Lobatto normalisés sur [-1, 1]
     k = np.arange(deg + 1, dtype=np.float64)
     u_nodes = -np.cos(np.pi * k / deg)
     t_eval_sec = 0.5 * (t1 - t0) * u_nodes + 0.5 * (t1 + t0)
@@ -235,6 +234,7 @@ def executer_generation(
     payload = {
         "ALMANACH": {
             "genere_utc": maintenant_utc.isoformat(),
+            "time_scale": "TT",
             "echelle_temps_segments": "TT",
             "degre_tchebychev": DEGRE_TCHEBYCHEV,
             "station_reference": {"lat": lat, "lon": lon, "alt": alt},
@@ -259,47 +259,6 @@ def executer_generation(
             file=sys.stderr,
         )
 
-def extraire_eop_pour_mjd(chemin_finals: str, mjd_cible: float) -> dict:
-    """Lit finals2000A.all et interpole linéairement (xp, yp, dut1) autour de mjd_cible."""
-    lignes_valides = []
-    with open(chemin_finals, "r", encoding="utf-8", errors="ignore") as f:
-        for ligne in f:
-            if len(ligne) < 68:
-                continue
-            try:
-                mjd = float(ligne[7:15].strip())
-                xp_arcsec = float(ligne[18:27].strip())
-                yp_arcsec = float(ligne[37:46].strip())
-                dut1_sec = float(ligne[58:68].strip())
-                lignes_valides.append((mjd, xp_arcsec, yp_arcsec, dut1_sec))
-            except ValueError:
-                continue
-
-    if not lignes_valides:
-        return {"mjd": mjd_cible, "xp_arcsec": 0.0, "yp_arcsec": 0.0, "dut1_sec": 0.0, "interpole": False}
-
-    lignes_valides.sort(key=lambda x: x[0])
-    if mjd_cible <= lignes_valides[0][0]:
-        m0, x0, y0, d0 = lignes_valides[0]
-        return {"mjd": m0, "xp_arcsec": x0, "yp_arcsec": y0, "dut1_sec": d0, "interpole": False}
-    if mjd_cible >= lignes_valides[-1][0]:
-        m1, x1, y1, d1 = lignes_valides[-1]
-        return {"mjd": m1, "xp_arcsec": x1, "yp_arcsec": y1, "dut1_sec": d1, "interpole": False}
-
-    for i in range(len(lignes_valides) - 1):
-        m0, x0, y0, d0 = lignes_valides[i]
-        m1, x1, y1, d1 = lignes_valides[i + 1]
-        if m0 <= mjd_cible <= m1:
-            alpha = 0.0 if m1 == m0 else (mjd_cible - m0) / (m1 - m0)
-            return {
-                "mjd": mjd_cible,
-                "xp_arcsec": x0 + alpha * (x1 - x0),
-                "yp_arcsec": y0 + alpha * (y1 - y0),
-                "dut1_sec": d0 + alpha * (d1 - d0),
-                "interpole": True,
-            }
-
-    return {"mjd": mjd_cible, "xp_arcsec": 0.0, "yp_arcsec": 0.0, "dut1_sec": 0.0, "interpole": False}
 
 def main():
     parser = argparse.ArgumentParser(description="Générateur Tchebychev TT Systema Sentinela")
