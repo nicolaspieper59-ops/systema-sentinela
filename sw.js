@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sentinela-cache-v19.55'; // Incrémentez la version à chaque mise à jour
+const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
@@ -13,45 +13,36 @@ const ASSETS_TO_CACHE = [
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) => {
-            return cache.addAll(ASSETS_TO_CACHE);
-        })
+        caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS_TO_CACHE))
     );
-    self.skipWaiting(); // Force l'installation immédiate du nouveau SW
+    self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
     event.waitUntil(
-        caches.keys().then((keys) => {
-            return Promise.all(
-                keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-            );
-        }).then(() => self.clients.claim()) // Prend le contrôle immédiat des clients ouverts
+        caches.keys().then((keys) => Promise.all(
+            keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        )).then(() => self.clients.claim())
     );
 });
 
 self.addEventListener('fetch', (event) => {
     const url = new URL(event.request.url);
 
-    // 1. STRATÉGIE NETWORK-FIRST POUR LE HTML (Force la récupération de la dernière version)
+    // 1. Stratégie network-first pour le HTML et la racine
     if (url.pathname.endsWith('.html') || url.pathname.endsWith('/') || url.pathname === self.registration.scope) {
         event.respondWith(
             fetch(event.request)
-                .then((networkResponse) => {
-                    return caches.open(CACHE_NAME).then((cache) => {
-                        cache.put(event.request, networkResponse.clone());
-                        return networkResponse;
-                    });
-                })
-                .catch(() => {
-                    // Repli sur le cache uniquement si l'utilisateur est totalement hors-ligne
-                    return caches.match(event.request);
-                })
+                .then((networkResponse) => caches.open(CACHE_NAME).then((cache) => {
+                    cache.put(event.request, networkResponse.clone());
+                    return networkResponse;
+                }))
+                .catch(() => caches.match(event.request))
         );
         return;
     }
 
-    // 2. STRATÉGIE STALE-WHILE-REVALIDATE POUR LES AUTRES ACTIFS (Wasm, JS, JSON, etc.)
+    // 2. Stratégie stale-while-revalidate pour les actifs statiques et données
     event.respondWith(
         caches.match(event.request).then((cachedResponse) => {
             if (cachedResponse) {
