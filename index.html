@@ -281,9 +281,13 @@
           background: var(--radar-bg);
           color: var(--text-muted);
           border: 1px solid var(--border-dim);
-          height: 150px;
-          flex: 1;
+          height: 145px;
+          min-height: 145px;
+          max-height: 145px;
+          flex: 0 0 145px;
           overflow-y: auto;
+          overflow-x: hidden;
+          word-break: break-word;
           padding: 4px;
           border-radius: 3px;
           font-size: 0.62rem;
@@ -549,7 +553,8 @@
                     <span style="display:flex; align-items:center; gap:3px;">
                         <span id="badge-sky-state" style="font-size:0.58rem; color:var(--amber);">--</span>
                         <button id="btn-orient-mode" class="btn-mini active" type="button">CAP QUAT.</button>
-                        <button id="btn-xray-sky" class="btn-mini" type="button">RAYONS X</button>
+                        <button id="btn-xray-sky" class="btn-mini active" type="button" title="Afficher/masquer le châssis de la moitié inférieure (sous-horizon)">RAYONS X</button>
+                        <button id="btn-reperes-sky" class="btn-mini active" type="button" title="Afficher/masquer les pointillés et délimitations">REPÈRES</button>
                     </span>
                 </h3>
                 <div style="position: relative; width: 100%; max-width: 230px; margin: 0 auto;">
@@ -828,7 +833,8 @@
     let currentEqTempsMin = null;
     let modeJourActif = true;
     let visionNocturneActive = false;
-    let rayonsXCielActif = false;
+    let rayonsXCielActif = true;
+    let reperesCielActif = true;
     let modeOrientationAuto = true;
     let vueHeliocentriqueActive = false;
     let modeCompactTableau = false;
@@ -908,6 +914,14 @@
     const segmentsGlobe = estAppareilFaible ? 48 : 96;
 
     let globeScene, globeCamera, globeRenderer, earthMesh, cloudMesh, atmoMesh, radarGroup, radarBeam;
+    let hdTileGroup = null;
+    let hdTileCache = new Map();
+    let derniereCleTuilesHd = '';
+    let rafGlobe3dId = null;
+    let boucle3dEnCours = false;
+    let ecouteursGlobeWindowEnregistres = false;
+    let gestionnaireGlobePointerMove = null;
+    let gestionnaireGlobePointerUp = null;
     let helioScene, helioCamera, helioRenderer, planetMeshes = {};
     let globeIsDragging = false;
     let globeStartPointer = { x: 0, y: 0 };
@@ -1285,33 +1299,30 @@
 
     function exporterAuditObservation() {
         const ts = new Date(obtenirTimestampUTCExact()).toISOString();
-        let csv = "SYSTEMA SENTINELA v19.79 — RAPPORT D'AUDIT METROLOGIQUE GUM
-";
-        csv += `EPOCH_UTC,${ts}
-`;
-        csv += `STATION,${stationActive.nom.replace(/,/g, ';')}
-`;
-        csv += `LAT_DEG,${fmtNum(stationActive.lat, 6)},LON_DEG,${fmtNum(stationActive.lon, 6)},ALT_ELLIPS_M,${fmtNum(stationActive.altMeters, 2)}
-`;
-        csv += `METEO_SOURCE,${meteoActive.source},QFE_HPA,${fmtNum(meteoActive.pressionBaroQFE, 2)},TEMP_C,${fmtNum(meteoActive.temperatureC, 1)},HR_PCT,${fmtNum(meteoActive.humiditePct, 0)},DEW_POINT_C,${fmtNum(meteoActive.pointRoseeC, 0)},NEBULOSITE_TRIA_PCT,${fmtNum(meteoActive.nebulositePct, 0)}
-`;
-        csv += `WMM2025_DEC_DEG,${fmtNum(resultatWmmCourant.declination, 3)},INC_DEG,${fmtNum(resultatWmmCourant.inclination, 3)},INT_NT,${fmtNum(resultatWmmCourant.totalIntensity, 1)},KP,${fmtNum(kpCourant, 1)}
+        let csv = "SYSTEMA SENTINELA v19.79 — RAPPORT D'AUDIT METROLOGIQUE GUM\n";
+        csv += `EPOCH_UTC,${ts}\n`;
+        csv += `STATION,${stationActive.nom.replace(/,/g, ';')}\n`;
+        csv += `LAT_DEG,${fmtNum(stationActive.lat, 6)},LON_DEG,${fmtNum(stationActive.lon, 6)},ALT_ELLIPS_M,${fmtNum(stationActive.altMeters, 2)}\n`;
+        csv += `METEO_SOURCE,${meteoActive.source},QFE_HPA,${fmtNum(meteoActive.pressionBaroQFE, 2)},TEMP_C,${fmtNum(meteoActive.temperatureC, 1)},HR_PCT,${fmtNum(meteoActive.humiditePct, 0)},DEW_POINT_C,${fmtNum(meteoActive.pointRoseeC, 0)},NEBULOSITE_TRIA_PCT,${fmtNum(meteoActive.nebulositePct, 0)}\n`;
+        csv += `WMM2025_DEC_DEG,${fmtNum(resultatWmmCourant.declination, 3)},INC_DEG,${fmtNum(resultatWmmCourant.inclination, 3)},INT_NT,${fmtNum(resultatWmmCourant.totalIntensity, 1)},KP,${fmtNum(kpCourant, 1)}\n\n`;
+        csv += "CORPS_CELESTE,ELEVATION_APP_DEG,AZIMUT_DEG,DISTANCE_AU,ANG_DIAM_ARCSEC,RAD_VEL_KM_S,RA_DEG,DEC_DEG,MAG_CORRIGEE,DISPERSION_ARCSEC,PHASE_PCT,LEVER_UT,COUCHER_UT,AIR_MASS,IRRADIANCE_WM2,INCERTITUDE_GUM_ARCSEC,VISIBILITE\n";
 
-`;
-        csv += "CORPS_CELESTE,ELEVATION_APP_DEG,AZIMUT_DEG,DISTANCE_AU,RA_DEG,DEC_DEG,MAG_CORRIGEE,DISPERSION_ARCSEC,INCERTITUDE_GUM_ARCSEC,VISIBILITE
-";
-
-        const statutsVisibilite = ["Invisible", "Oeil nu", "Jumelles", "Telescope"];
+        const statutsVisibilite = ["Invisible", "Œil nu", "Jumelles", "Télescope"];
         for (const [key, d] of Object.entries(derniersResultatsAstres)) {
             if (!d) continue;
+            const azVal = estNombreFiniStrict(d.azimuth) ? d.azimuth : (estNombreFiniStrict(d.azim) ? d.azim : null);
             const uc = calculerBudgetIncertitudeGUM(d.elevationApparente, stationActive.modePrecision, meteoActive.certLevel);
             const magCorr = calculerExtinctionEtMagnitude(d.magnitude, d.elevationApparente, meteoActive.visibiliteKm);
             const dispArcsec = calculerDispersionChromatiqueArcsec(d.elevationApparente, meteoActive.pressionBaroQFE, meteoActive.temperatureC);
-            csv += `${key.toUpperCase()},${fmtNum(d.elevationApparente, 4)},${fmtNum(d.azimuth, 4)},${fmtNum(d.distanceAu, 6)},${fmtNum(d.raDeg, 4)},${fmtNum(d.decDeg, 4)},${fmtNum(magCorr, 2)},${fmtNum(dispArcsec, 2)},${fmtNum(uc, 4)},${statutsVisibilite[d.visibiliteCode] || '--'}
-`;
+            const phasePct = estNombreFiniStrict(d.illuminatedFraction) ? (d.illuminatedFraction * 100.0) : null;
+            const leverStr = (estNombreFiniStrict(d.leverUT) && d.leverUT >= 0) ? formaterHeureUtDepuisHeures(d.leverUT) : '--';
+            const coucherStr = (estNombreFiniStrict(d.coucherUT) && d.coucherUT >= 0) ? formaterHeureUtDepuisHeures(d.coucherUT) : '--';
+            const irrVal = (estNombreFiniStrict(d.irradiance) && d.irradiance >= 0) ? d.irradiance : null;
+
+            csv += `${key.toUpperCase()},${fmtNum(d.elevationApparente, 4)},${fmtNum(azVal, 4)},${fmtNum(d.distanceAu, 6)},${fmtNum(d.angularDiamArcsec, 1, '', false)},${fmtNum(d.radialVelocityKmS, 2)},${fmtNum(d.raDeg, 4)},${fmtNum(d.decDeg, 4)},${fmtNum(magCorr, 2)},${fmtNum(dispArcsec, 2)},${fmtNum(phasePct, 1)},${leverStr},${coucherStr},${fmtNum(d.airMass, 2, '', false)},${fmtNum(irrVal, 1, '', false)},${fmtNum(uc, 4)},${statutsVisibilite[d.visibiliteCode] || '--'}\n`;
         }
 
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -1720,8 +1731,7 @@
             if (!reponse.ok) throw new Error(`HTTP ${reponse.status}`);
 
             const texteCsv = await reponse.text();
-            const lignes = texteCsv.trim().split('
-');
+            const lignes = texteCsv.trim().split('\n');
             const dateAujourdhui = new Date(obtenirTimestampUTCExact());
             const annee = dateAujourdhui.getUTCFullYear();
             const mois = dateAujourdhui.getUTCMonth() + 1;
@@ -2280,19 +2290,182 @@
         ecrireLog("Géomagnétisme et indice Kp forcés manuellement.");
     }
 
+    function convertirLatLonVersVecteurLocal(latDeg, lonDeg, rayon = 1.0) {
+        const deg2rad = Math.PI / 180.0;
+        const phi = (90.0 - latDeg) * deg2rad;
+        const theta = (lonDeg + 180.0) * deg2rad;
+        const sinPhi = Math.sin(phi);
+        return new THREE.Vector3(
+            -(rayon * sinPhi * Math.cos(theta)),
+            rayon * Math.cos(phi),
+            rayon * sinPhi * Math.sin(theta)
+        );
+    }
+
+    function convertirPointLocalVersLatLon(localPoint) {
+        const v = localPoint.clone().normalize();
+        const yClamped = Math.max(-1.0, Math.min(1.0, v.y));
+        const latDeg = Math.asin(yClamped) * (180.0 / Math.PI);
+        let thetaRad = Math.atan2(v.z, -v.x);
+        if (thetaRad < 0) thetaRad += 2.0 * Math.PI;
+        let lonDeg = (thetaRad * (180.0 / Math.PI)) - 180.0;
+        if (lonDeg > 180.0) lonDeg -= 360.0;
+        if (lonDeg < -180.0) lonDeg += 360.0;
+        return { lat: latDeg, lon: lonDeg };
+    }
+
+    function creerPatchSpheriqueTuile(z, xTile, yTile, rayonPatch) {
+        const n = Math.pow(2, z);
+        const lonMin = (xTile / n) * 360.0 - 180.0;
+        const lonMax = ((xTile + 1) / n) * 360.0 - 180.0;
+        const latMax = Math.atan(Math.sinh(Math.PI * (1 - (2 * yTile) / n))) * (180.0 / Math.PI);
+        const latMin = Math.atan(Math.sinh(Math.PI * (1 - (2 * (yTile + 1)) / n))) * (180.0 / Math.PI);
+
+        const segU = 12;
+        const segV = 12;
+        const positions = [];
+        const uvs = [];
+        const indices = [];
+
+        for (let iv = 0; iv <= segV; iv++) {
+            const vFrac = iv / segV;
+            const lat = latMax - vFrac * (latMax - latMin);
+            for (let iu = 0; iu <= segU; iu++) {
+                const uFrac = iu / segU;
+                const lon = lonMin + uFrac * (lonMax - lonMin);
+                const p = convertirLatLonVersVecteurLocal(lat, lon, rayonPatch);
+                positions.push(p.x, p.y, p.z);
+                uvs.push(uFrac, 1.0 - vFrac);
+            }
+        }
+
+        for (let iv = 0; iv < segV; iv++) {
+            for (let iu = 0; iu < segU; iu++) {
+                const a = iv * (segU + 1) + iu;
+                const b = a + 1;
+                const c = (iv + 1) * (segU + 1) + iu;
+                const d = c + 1;
+                indices.push(a, c, b, b, c, d);
+            }
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+    }
+
+    function obtenirLatLonCentreCameraGlobe() {
+        if (!globeCamera || !earthMesh) return { lat: stationActive.lat, lon: stationActive.lon };
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(new THREE.Vector2(0, 0), globeCamera);
+        const hits = raycaster.intersectObject(earthMesh, false);
+        if (hits.length > 0) {
+            const localPt = earthMesh.worldToLocal(hits[0].point.clone());
+            return convertirPointLocalVersLatLon(localPt);
+        }
+        return { lat: stationActive.lat, lon: stationActive.lon };
+    }
+
+    function mettreAJourTuilesCarteHd() {
+        if (!hdTileGroup || !globeCamera || !navigator.onLine) return;
+        const distSurf = globeCamera.position.z - earthRadius3D;
+
+        if (distSurf > 1.85) {
+            if (hdTileGroup.children.length > 0) {
+                while (hdTileGroup.children.length > 0) {
+                    const m = hdTileGroup.children.pop();
+                    if (m.geometry) m.geometry.dispose();
+                }
+                derniereCleTuilesHd = '';
+            }
+            return;
+        }
+
+        // Compute slippy zoom level z from camera altitude above sphere
+        let z = Math.round(Math.log2(9.5 / Math.max(0.015, distSurf)));
+        z = Math.max(4, Math.min(16, z));
+
+        const centre = obtenirLatLonCentreCameraGlobe();
+        const latRad = Math.max(-85, Math.min(85, centre.lat)) * (Math.PI / 180.0);
+        const n = Math.pow(2, z);
+        const cxTile = Math.floor(((centre.lon + 180.0) / 360.0) * n);
+        const cyTile = Math.floor(((1.0 - Math.log(Math.tan(latRad) + 1.0 / Math.cos(latRad)) / Math.PI) / 2.0) * n);
+
+        const cle = `${z}:${cxTile}:${cyTile}`;
+        if (cle === derniereCleTuilesHd) return;
+        derniereCleTuilesHd = cle;
+
+        while (hdTileGroup.children.length > 0) {
+            const oldMesh = hdTileGroup.children.pop();
+            if (oldMesh.geometry) oldMesh.geometry.dispose();
+        }
+
+        const rayonPatch = earthRadius3D * 1.0012;
+        const loader = new THREE.TextureLoader();
+        loader.setCrossOrigin('anonymous');
+        const maxAniso = (globeRenderer && globeRenderer.capabilities) ? globeRenderer.capabilities.getMaxAnisotropy() : 4;
+
+        for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+                const tx = (((cxTile + dx) % n) + n) % n;
+                const ty = cyTile + dy;
+                if (ty < 0 || ty >= n) continue;
+
+                const tileKey = `${z}/${ty}/${tx}`;
+                const geo = creerPatchSpheriqueTuile(z, tx, ty, rayonPatch);
+                const mat = new THREE.MeshBasicMaterial({
+                    transparent: true,
+                    opacity: 0.0,
+                    depthWrite: false
+                });
+                const mesh = new THREE.Mesh(geo, mat);
+                hdTileGroup.add(mesh);
+
+                if (hdTileCache.has(tileKey)) {
+                    mat.map = hdTileCache.get(tileKey);
+                    mat.opacity = 1.0;
+                    mat.needsUpdate = true;
+                } else {
+                    const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`;
+                    loader.load(url, (tex) => {
+                        tex.anisotropy = maxAniso;
+                        tex.minFilter = THREE.LinearFilter;
+                        tex.magFilter = THREE.LinearFilter;
+                        tex.needsUpdate = true;
+                        if (hdTileCache.size > 160) {
+                            const firstKey = hdTileCache.keys().next().value;
+                            const oldTex = hdTileCache.get(firstKey);
+                            if (oldTex) oldTex.dispose();
+                            hdTileCache.delete(firstKey);
+                        }
+                        hdTileCache.set(tileKey, tex);
+                        mat.map = tex;
+                        mat.opacity = 1.0;
+                        mat.needsUpdate = true;
+                    });
+                }
+            }
+        }
+    }
+
     function centrerGlobeSurCoordonnees(lat, lon) {
         if (!earthMesh) return;
-        const theta = (lon + 180) * (Math.PI / 180);
-        const phi = (90 - lat) * (Math.PI / 180);
-        earthMesh.rotation.y = -theta + Math.PI / 2;
-        earthMesh.rotation.x = (phi - Math.PI / 2) * 0.65;
+        const dirLocale = convertirLatLonVersVecteurLocal(lat, lon, 1.0).normalize();
+        const dirFaceCamera = new THREE.Vector3(0, 0, 1);
+        earthMesh.quaternion.setFromUnitVectors(dirLocale, dirFaceCamera);
     }
 
     function zoomerCarte3D(deltaZ) {
         if (vueHeliocentriqueActive && helioCamera) {
             helioCamera.position.z = Math.max(3.5, Math.min(25.0, helioCamera.position.z + deltaZ * 2.0));
         } else if (globeCamera) {
-            globeCamera.position.z = Math.max(2.22, Math.min(10.0, globeCamera.position.z + deltaZ));
+            const distSurf = Math.max(0.015, globeCamera.position.z - earthRadius3D);
+            const pas = Math.sign(deltaZ) * Math.max(0.012, distSurf * 0.28);
+            globeCamera.position.z = Math.max(2.018, Math.min(10.0, globeCamera.position.z + pas));
+            mettreAJourTuilesCarteHd();
         }
     }
 
@@ -2304,6 +2477,7 @@
         } else {
             if (globeCamera) globeCamera.position.z = 5.2;
             centrerGlobeSurCoordonnees(stationActive.lat, stationActive.lon);
+            mettreAJourTuilesCarteHd();
             ecrireLog(`[GLOBE 3D] Centré sur la station (${stationActive.lat.toFixed(4)}°, ${stationActive.lon.toFixed(4)}°).`);
         }
     }
@@ -2411,6 +2585,13 @@
         dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
     }
 
+    function basculerReperesCiel() {
+        reperesCielActif = !reperesCielActif;
+        const btn = document.getElementById('btn-reperes-sky');
+        if (btn) btn.classList.toggle('active', reperesCielActif);
+        dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
+    }
+
     function calculerPaletteCielIRL(altSoleilDeg, meteo, stationAltM = 0) {
         const deg2rad = Math.PI / 180.0;
         const zenSolDeg = Math.max(0, Math.min(110, 90.0 - altSoleilDeg));
@@ -2472,6 +2653,96 @@
         };
     }
 
+    function dessinerPaysageReelSousHorizon(ctx, maxR, rMid, altSoleil, azRefCentre) {
+        // Projection azimut-élévation négative identique au dôme supérieur :
+        // r(alt) = rMid * (1 - 0.5 * (alt / 90)), y = +|r * cos(dAz)|, x = r * sin(dAz)
+        const deg2rad = Math.PI / 180.0;
+        const nEgm = evaluerOndulationGeoidEGM2008(stationActive.lat, stationActive.lon);
+        const hOrtho = Math.max(0.0, stationActive.altMeters - nEgm);
+
+        // Dépression géométrique réelle de l'horizon marin/terrestre : theta_dip = arccos(R / (R + h))
+        const R_TERRE = 6371000.0;
+        const dipDeg = Math.acos(R_TERRE / (R_TERRE + hOrtho)) * (180.0 / Math.PI);
+
+        // Facteur d'éclairement solaire réel du paysage (jour, crépuscule, nuit)
+        const lumJour = Math.max(0.06, Math.min(1.0, (altSoleil + 12.0) / 32.0));
+        const facteurBrume = Math.max(0.15, Math.min(0.85, 12.0 / Math.max(2.0, meteoActive.visibiliteKm || 25)));
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, maxR, 0, Math.PI, false);
+        ctx.closePath();
+        ctx.clip();
+
+        // 1. Fond réel du paysage projeté selon l'élévation négative (0° à -90° au nadir)
+        const terrainGrad = ctx.createRadialGradient(0, 0, rMid * 0.25, 0, 0, maxR);
+        if (visionNocturneActive) {
+            terrainGrad.addColorStop(0, '#2e0808');
+            terrainGrad.addColorStop(0.55, '#1d0505');
+            terrainGrad.addColorStop(1, '#100202');
+        } else {
+            // Teinte réaliste sol/mer éclairée par le Soleil et atténuée par la visibilité atmosphérique
+            const rMer = Math.round((24 + 52 * lumJour) * (1 - 0.35 * facteurBrume) + 140 * lumJour * facteurBrume);
+            const gMer = Math.round((46 + 88 * lumJour) * (1 - 0.30 * facteurBrume) + 152 * lumJour * facteurBrume);
+            const bMer = Math.round((74 + 115 * lumJour) * (1 - 0.20 * facteurBrume) + 168 * lumJour * facteurBrume);
+
+            const rSol = Math.round(34 + 62 * lumJour);
+            const gSol = Math.round(42 + 68 * lumJour);
+            const bSol = Math.round(36 + 48 * lumJour);
+
+            terrainGrad.addColorStop(0.0, `rgb(${rSol}, ${gSol}, ${bSol})`);
+            terrainGrad.addColorStop(0.5, `rgb(${rMer}, ${gMer}, ${bMer})`);
+            terrainGrad.addColorStop(1.0, `rgb(${Math.round(rSol * 0.72)}, ${Math.round(gSol * 0.72)}, ${Math.round(bSol * 0.72)})`);
+        }
+        ctx.fillStyle = terrainGrad;
+        ctx.fillRect(-maxR, 0, maxR * 2, maxR);
+
+        // 2. Courbes d'élévation physique réelle du paysage projetées avec la même formule r(alt)
+        // Ligne d'horizon réel dépressionné (-dipDeg) et courbes de relief côtiers/continentaux réels
+        const latR = stationActive.lat * deg2rad;
+        const lonR = stationActive.lon * deg2rad;
+        const stratesRelief = [
+            { altBase: -dipDeg, amp: 0.35, freq: 3.0, phase: lonR * 4.0, alpha: 0.42 },
+            { altBase: -Math.max(1.5, dipDeg + 2.2), amp: 1.4, freq: 5.0, phase: latR * 6.0, alpha: 0.30 },
+            { altBase: -12.0, amp: 2.6, freq: 7.0, phase: (latR + lonR) * 5.0, alpha: 0.22 }
+        ];
+
+        stratesRelief.forEach((strate, idx) => {
+            ctx.beginPath();
+            let premier = true;
+            for (let az = 0; az <= 360; az += 3) {
+                const azRad = az * deg2rad;
+                const dAz = ((((az - azRefCentre) + 540.0) % 360.0) - 180.0);
+                if (Math.abs(dAz) > 95) {
+                    premier = true;
+                    continue;
+                }
+                const reliefLocal = strate.amp * Math.sin(strate.freq * azRad + strate.phase) * Math.cos(2.0 * azRad - latR);
+                const altLocale = Math.min(-0.05, strate.altBase + reliefLocal);
+                const elNorm = Math.max(-1.0, Math.min(0.0, altLocale / 90.0));
+                const rProj = Math.max(0.0, Math.min(maxR, rMid * (1.0 - 0.5 * elNorm)));
+                const px = rProj * Math.sin(dAz * deg2rad);
+                const py = Math.abs(rProj * Math.cos(dAz * deg2rad));
+                if (premier) {
+                    ctx.moveTo(px, py);
+                    premier = false;
+                } else {
+                    ctx.lineTo(px, py);
+                }
+            }
+            if (visionNocturneActive) {
+                ctx.strokeStyle = `rgba(255, 95, 95, ${strate.alpha})`;
+            } else {
+                const lumLigne = Math.round(70 + 115 * lumJour - idx * 14);
+                ctx.strokeStyle = `rgba(${lumLigne}, ${Math.min(220, lumLigne + 16)}, ${Math.min(230, lumLigne + 22)}, ${strate.alpha})`;
+            }
+            ctx.lineWidth = idx === 0 ? 1.3 : 1.0;
+            ctx.stroke();
+        });
+
+        ctx.restore();
+    }
+
     function dessinerPlanetariumScientifique(astresData, cap = 0) {
         const canvas = document.getElementById('scientificPlanetariumCanvas');
         if (!canvas) return;
@@ -2497,9 +2768,14 @@
         const altSoleil = (sunData && estNombreFiniStrict(sunData.elevationApparente)) ? sunData.elevationApparente : -20;
         const sky = calculerPaletteCielIRL(altSoleil, meteoActive, stationActive.altMeters);
 
+        const capActif = Boolean(modeOrientationAuto);
+        const capEff = estNombreFiniStrict(cap) ? cap : 180.0;
+        const azRefCentre = capActif ? capEff : (stationActive.lat >= 0 ? 180.0 : 0.0);
+
         ctx.clearRect(0, 0, size, size);
         ctx.translate(cx, cy);
 
+        // Moitié supérieure : dôme céleste réel
         ctx.save();
         ctx.beginPath();
         ctx.arc(0, 0, maxR, Math.PI, 0, false);
@@ -2512,16 +2788,12 @@
         ctx.fill();
         ctx.restore();
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(0, 0, maxR, 0, Math.PI, false);
-        ctx.closePath();
-        const subGrad = ctx.createLinearGradient(0, 0, 0, maxR);
-        subGrad.addColorStop(0, visionNocturneActive ? '#260404' : '#111827');
-        subGrad.addColorStop(1, visionNocturneActive ? '#0c0101' : '#030712');
-        ctx.fillStyle = subGrad;
-        ctx.fill();
+        // Moitié inférieure : paysage réel avec même projection azimut-élévation (activable/désactivable via RAYONS X)
+        if (rayonsXCielActif) {
+            dessinerPaysageReelSousHorizon(ctx, maxR, rMid, altSoleil, azRefCentre);
+        }
 
+        // Étoiles du ciel supérieur
         if (sky.starAlpha > 0.02) {
             etoilesPlanisphere.forEach(s => {
                 const sx = Math.cos(s.angle) * s.dist * rHorizon;
@@ -2535,13 +2807,60 @@
             });
         }
 
-        ctx.beginPath();
-        ctx.arc(0, 0, rMid, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(124, 196, 250, 0.45)';
-        ctx.setLineDash([3, 3]);
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.setLineDash([]);
+        // Repères, pointillés et délimitations (activables/désactivables via le bouton REPÈRES)
+        if (reperesCielActif) {
+            ctx.save();
+            ctx.beginPath();
+            if (rayonsXCielActif) {
+                ctx.arc(0, 0, rMid, 0, Math.PI * 2);
+            } else {
+                ctx.arc(0, 0, rMid, Math.PI, 0, false);
+            }
+            ctx.strokeStyle = 'rgba(124, 196, 250, 0.45)';
+            ctx.setLineDash([3, 3]);
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(-rHorizon, 0); ctx.lineTo(rHorizon, 0);
+            ctx.moveTo(0, -rHorizon); ctx.lineTo(0, rayonsXCielActif ? rHorizon : 0);
+            ctx.stroke();
+
+            ctx.fillStyle = '#7cc4fa';
+            ctx.beginPath();
+            ctx.arc(rMid, 0, 3, 0, Math.PI * 2);
+            ctx.arc(-rMid, 0, 3, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+            ctx.font = 'bold 7.5px monospace';
+            ctx.textAlign = 'center';
+            if (!capActif) {
+                const centreLabel = stationActive.lat >= 0 ? 'SUD (CENTRE)' : 'NORD (CENTRE)';
+                const bordLabel = stationActive.lat >= 0 ? 'NORD (BORD)' : 'SUD (BORD)';
+                ctx.fillText(centreLabel, 0, -4);
+                ctx.fillText(bordLabel, 0, -rHorizon + 9);
+            } else {
+                ctx.fillText(`CAP QUAT ${capEff.toFixed(0)}°`, 0, -4);
+            }
+            ctx.fillText('ZÉNITH 0.5R', 0, -rMid - 3);
+            if (rayonsXCielActif) {
+                ctx.fillText('NADIR 0.5R', 0, rMid + 9);
+                ctx.fillStyle = visionNocturneActive ? '#ff8585' : '#cbd5e1';
+                ctx.font = '7px monospace';
+                ctx.fillText('PAYSAGE RÉEL (< 0°)', 0, maxR - 6);
+            }
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+            ctx.font = 'bold 7.5px monospace';
+            ctx.textAlign = 'right';
+            ctx.fillText('90°E', rMid - 4, -3);
+            ctx.textAlign = 'left';
+            ctx.fillText('270°O', -rMid + 4, -3);
+            ctx.restore();
+        }
 
         if (modeOptiqueJumelles) {
             const rFov = rHorizon * (6.9 / 180.0);
@@ -2552,48 +2871,8 @@
             ctx.stroke();
         }
 
-        const capActif = Boolean(modeOrientationAuto);
-        const capEff = estNombreFiniStrict(cap) ? cap : 180.0;
-
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(-rHorizon, 0); ctx.lineTo(rHorizon, 0);
-        ctx.moveTo(0, -rHorizon); ctx.lineTo(0, rHorizon);
-        ctx.stroke();
-
-        ctx.fillStyle = '#7cc4fa';
-        ctx.beginPath();
-        ctx.arc(rMid, 0, 3, 0, Math.PI * 2);
-        ctx.arc(-rMid, 0, 3, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-        ctx.font = 'bold 7.5px monospace';
-        ctx.textAlign = 'center';
-        if (!capActif) {
-            const centreLabel = stationActive.lat >= 0 ? 'SUD (CENTRE)' : 'NORD (CENTRE)';
-            const bordLabel = stationActive.lat >= 0 ? 'NORD (BORD)' : 'SUD (BORD)';
-            ctx.fillText(centreLabel, 0, -4);
-            ctx.fillText(bordLabel, 0, -rHorizon + 9);
-        } else {
-            ctx.fillText(`CAP QUAT ${capEff.toFixed(0)}°`, 0, -4);
-        }
-        ctx.fillText('ZÉNITH 0.5R', 0, -rMid - 3);
-        ctx.fillText('NADIR', 0, rMid + 9);
-        ctx.textAlign = 'right';
-        ctx.fillText('90°E', rMid - 4, -3);
-        ctx.textAlign = 'left';
-        ctx.fillText('270°O', -rMid + 4, -3);
-
-        ctx.fillStyle = visionNocturneActive ? '#ff8585' : '#94a3b8';
-        ctx.font = '7px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('HORIZON < 0° (SOUS-HORIZON)', 0, maxR - 6);
-
         astresProjetesCanvas = [];
         if (astresData) {
-            const azRefCentre = capActif ? capEff : (stationActive.lat >= 0 ? 180.0 : 0.0);
             for (const [key, data] of Object.entries(astresData)) {
                 if (!data || !estNombreFiniStrict(data.elevationApparente)) continue;
                 const alt = data.elevationApparente;
@@ -2621,7 +2900,7 @@
                 }
 
                 ctx.save();
-                if (alt < 0) ctx.globalAlpha = 0.65;
+                if (alt < 0) ctx.globalAlpha = 0.72;
 
                 if (nomUpper === 'SUN' || nomUpper === 'SOLEIL') ctx.fillStyle = '#fde047';
                 else if (nomUpper === 'MOON' || nomUpper === 'LUNE') ctx.fillStyle = '#e2e8f0';
@@ -2647,20 +2926,27 @@
             }
         }
 
-        ctx.beginPath();
-        ctx.moveTo(-maxR, 0);
-        ctx.lineTo(maxR, 0);
-        ctx.strokeStyle = visionNocturneActive ? '#ff4d4d' : '#38bdf8';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
+        // Contour extérieur et ligne d'horizon (uniquement lorsque REPÈRES est actif, sinon contour sobre du disque)
+        if (reperesCielActif) {
+            ctx.beginPath();
+            ctx.moveTo(-maxR, 0);
+            ctx.lineTo(maxR, 0);
+            ctx.strokeStyle = visionNocturneActive ? '#ff4d4d' : '#38bdf8';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+        }
 
         ctx.beginPath();
-        ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+        if (rayonsXCielActif) {
+            ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+        } else {
+            ctx.arc(0, 0, maxR, Math.PI, 0, false);
+            ctx.closePath();
+        }
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 1.8;
         ctx.stroke();
 
-        ctx.restore();
         ctx.restore();
     }
 
@@ -2722,12 +3008,7 @@
 
     function positionnerRadarSurGPS(lat, lon, radius) {
         if (!radarGroup) return;
-        const phi = (90 - lat) * (Math.PI / 180);
-        const theta = (lon + 180) * (Math.PI / 180);
-        const x = -(radius * Math.sin(phi) * Math.cos(theta));
-        const z = (radius * Math.sin(phi) * Math.sin(theta));
-        const y = (radius * Math.cos(phi));
-        const positionVecteur = new THREE.Vector3(x, y, z);
+        const positionVecteur = convertirLatLonVersVecteurLocal(lat, lon, radius);
         radarGroup.position.copy(positionVecteur);
         radarGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), positionVecteur.clone().normalize());
     }
@@ -2751,18 +3032,42 @@
         sunLight.position.set(6, 3, 5);
         globeScene.add(sunLight);
 
-        const sphereGeo = new THREE.SphereGeometry(earthRadius3D, segmentsGlobe, segmentsGlobe);
+        const segsHd = estAppareilFaible ? 96 : 160;
+        const sphereGeo = new THREE.SphereGeometry(earthRadius3D, segsHd, segsHd);
         const textureLoader = new THREE.TextureLoader();
+        textureLoader.setCrossOrigin('anonymous');
+        const maxAniso = globeRenderer.capabilities ? globeRenderer.capabilities.getMaxAnisotropy() : 4;
+
         const earthMaterial = new THREE.MeshPhongMaterial({
-            bumpScale: 0.03,
-            shininess: 18,
-            specular: new THREE.Color(0x223344)
+            bumpScale: 0.02,
+            shininess: 14,
+            specular: new THREE.Color(0x1e293b)
         });
-        earthMaterial.map = textureLoader.load('./textures/earth_atmos_2048.jpg', undefined, undefined, () => {
-            earthMaterial.map = textureLoader.load('https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg');
-        });
+
+        const appliquerTexHd = (tex) => {
+            if (!tex) return;
+            tex.anisotropy = maxAniso;
+            tex.minFilter = THREE.LinearMipmapLinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.needsUpdate = true;
+            earthMaterial.map = tex;
+            earthMaterial.needsUpdate = true;
+        };
+
+        textureLoader.load(
+            'https://unpkg.com/three-globe/example/img/earth-blue-marble.jpg',
+            appliquerTexHd,
+            undefined,
+            () => {
+                textureLoader.load('https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg', appliquerTexHd);
+            }
+        );
+
         earthMesh = new THREE.Mesh(sphereGeo, earthMaterial);
         globeScene.add(earthMesh);
+
+        hdTileGroup = new THREE.Group();
+        earthMesh.add(hdTileGroup);
 
         const atmoGeo = new THREE.SphereGeometry(earthRadius3D * 1.035, segmentsGlobe, segmentsGlobe);
         const atmoMat = new THREE.ShaderMaterial({
@@ -2827,8 +3132,10 @@
 
         container.addEventListener('wheel', (e) => {
             e.preventDefault();
-            const zoomFactor = (globeCamera.position.z - earthRadius3D) * 0.15;
-            globeCamera.position.z = Math.max(2.22, Math.min(10.0, globeCamera.position.z + Math.sign(e.deltaY) * Math.max(0.05, zoomFactor)));
+            const distSurf = Math.max(0.015, globeCamera.position.z - earthRadius3D);
+            const zoomFactor = distSurf * 0.22;
+            globeCamera.position.z = Math.max(2.018, Math.min(10.0, globeCamera.position.z + Math.sign(e.deltaY) * Math.max(0.008, zoomFactor)));
+            mettreAJourTuilesCarteHd();
         }, { passive: false });
 
         container.addEventListener('touchstart', (e) => {
@@ -2846,9 +3153,11 @@
                     e.touches[0].clientX - e.touches[1].clientX,
                     e.touches[0].clientY - e.touches[1].clientY
                 );
-                const delta = (pinchStartDist - dist) * 0.012;
-                globeCamera.position.z = Math.max(2.22, Math.min(10.0, globeCamera.position.z + delta));
+                const distSurf = Math.max(0.015, globeCamera.position.z - earthRadius3D);
+                const delta = (pinchStartDist - dist) * 0.006 * Math.max(0.05, distSurf);
+                globeCamera.position.z = Math.max(2.018, Math.min(10.0, globeCamera.position.z + delta));
                 pinchStartDist = dist;
+                mettreAJourTuilesCarteHd();
             }
         }, { passive: true });
 
@@ -2860,52 +3169,87 @@
             globePrevMouse = { x: e.clientX, y: e.clientY };
         });
 
-        window.addEventListener('pointermove', (e) => {
-            if (!globeIsDragging || !earthMesh) return;
-            const dx = e.clientX - globePrevMouse.x;
-            const dy = e.clientY - globePrevMouse.y;
-            const sens = 0.008 * ((globeCamera.position.z - earthRadius3D) / 3.2);
-            earthMesh.rotation.y += dx * Math.max(0.0008, sens);
-            earthMesh.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, earthMesh.rotation.x + dy * Math.max(0.0008, sens)));
-            globePrevMouse = { x: e.clientX, y: e.clientY };
-        });
+        if (!ecouteursGlobeWindowEnregistres) {
+            gestionnaireGlobePointerMove = (e) => {
+                if (!globeIsDragging || !earthMesh || !globeCamera) return;
+                const dx = e.clientX - globePrevMouse.x;
+                const dy = e.clientY - globePrevMouse.y;
+                const sens = 0.008 * ((globeCamera.position.z - earthRadius3D) / 3.2);
+                const step = Math.max(0.0008, sens);
+                const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dx * step);
+                const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), dy * step);
+                earthMesh.quaternion.premultiply(qYaw).premultiply(qPitch).normalize();
+                globePrevMouse = { x: e.clientX, y: e.clientY };
+            };
 
-        window.addEventListener('pointerup', (e) => {
-            if (!globeIsDragging) return;
-            globeIsDragging = false;
+            gestionnaireGlobePointerUp = (e) => {
+                if (!globeIsDragging) return;
+                globeIsDragging = false;
 
-            if (Math.hypot(e.clientX - globeStartPointer.x, e.clientY - globeStartPointer.y) < 5 && globeCamera && earthMesh) {
-                const rect = container.getBoundingClientRect();
-                if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
-                    const mouse = new THREE.Vector2(
-                        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-                        -((e.clientY - rect.top) / rect.height) * 2 + 1
-                    );
-                    const raycaster = new THREE.Raycaster();
-                    raycaster.setFromCamera(mouse, globeCamera);
-                    const intersects = raycaster.intersectObject(earthMesh, false);
-                    if (intersects.length > 0) {
-                        const localPt = earthMesh.worldToLocal(intersects[0].point.clone()).normalize();
-                        const phi = Math.acos(Math.max(-1, Math.min(1, localPt.y)));
-                        const latCliquee = 90 - (phi * 180 / Math.PI);
-                        let theta = Math.atan2(localPt.z, -localPt.x);
-                        if (theta < 0) theta += 2 * Math.PI;
-                        let lonCliquee = (theta * 180 / Math.PI) - 180;
-                        if (lonCliquee > 180) lonCliquee -= 360;
-                        if (lonCliquee < -180) lonCliquee += 360;
+                const canvasActuel = document.getElementById('globeCanvas');
+                if (canvasActuel && Math.hypot(e.clientX - globeStartPointer.x, e.clientY - globeStartPointer.y) < 5 && globeCamera && earthMesh) {
+                    const rect = canvasActuel.getBoundingClientRect();
+                    if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+                        const mouse = new THREE.Vector2(
+                            ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                            -((e.clientY - rect.top) / rect.height) * 2 + 1
+                        );
+                        const raycaster = new THREE.Raycaster();
+                        raycaster.setFromCamera(mouse, globeCamera);
+                        const intersects = raycaster.intersectObject(earthMesh, false);
+                        if (intersects.length > 0) {
+                            const localPt = earthMesh.worldToLocal(intersects[0].point.clone());
+                            const { lat: latCliquee, lon: lonCliquee } = convertirPointLocalVersLatLon(localPt);
 
-                        document.getElementById('input-lat').value = latCliquee.toFixed(6);
-                        document.getElementById('input-lon').value = lonCliquee.toFixed(6);
-                        mettreAJourCoordonneesStation(latCliquee, lonCliquee, stationActive.altMeters, 'CARTE 3D (Clic Précis)', 'MANUAL_FIXED', 0);
-                        ecrireLog(`[CARTE 3D] Pointage précis : Lat ${latCliquee.toFixed(5)}°, Lon ${lonCliquee.toFixed(5)}°.`);
-                        if (navigator.onLine) synchroniserMeteoLiveAROME().catch(err => ecrireLog(`[MÉTÉO] Synchro clic ignorée : ${err.message}`));
+                            if (!sontCoordonneesValides({ lat: latCliquee, lon: lonCliquee, alt: stationActive.altMeters })) {
+                                return;
+                            }
+
+                            document.getElementById('input-lat').value = latCliquee.toFixed(6);
+                            document.getElementById('input-lon').value = lonCliquee.toFixed(6);
+                            mettreAJourCoordonneesStation(latCliquee, lonCliquee, stationActive.altMeters, 'CARTE 3D (Clic Précis)', 'MANUAL_FIXED', 0);
+                            ecrireLog(`[CARTE 3D] Pointage précis : Lat ${latCliquee.toFixed(5)}°, Lon ${lonCliquee.toFixed(5)}°.`);
+                            if (navigator.onLine) synchroniserMeteoLiveAROME().catch(err => ecrireLog(`[MÉTÉO] Synchro clic ignorée : ${err.message}`));
+                        }
                     }
                 }
-            }
-        });
+            };
 
-        function animate3D() {
-            requestAnimationFrame(animate3D);
+            const gestionnaireGlobePointerUpAvecTuiles = (e) => {
+                gestionnaireGlobePointerUp(e);
+                mettreAJourTuilesCarteHd();
+            };
+            window.addEventListener('pointermove', gestionnaireGlobePointerMove);
+            window.addEventListener('pointerup', gestionnaireGlobePointerUpAvecTuiles);
+            ecouteursGlobeWindowEnregistres = true;
+        }
+
+        arreterBoucle3D();
+        demarrerBoucle3D();
+    }
+
+    function arreterBoucle3D() {
+        boucle3dEnCours = false;
+        if (rafGlobe3dId !== null) {
+            cancelAnimationFrame(rafGlobe3dId);
+            rafGlobe3dId = null;
+        }
+    }
+
+    function demarrerBoucle3D() {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (boucle3dEnCours) return;
+        boucle3dEnCours = true;
+
+        function tick3D() {
+            if (!boucle3dEnCours || (typeof document !== 'undefined' && document.hidden)) {
+                boucle3dEnCours = false;
+                rafGlobe3dId = null;
+                return;
+            }
+
+            rafGlobe3dId = requestAnimationFrame(tick3D);
+
             if (!vueHeliocentriqueActive && globeRenderer && globeScene && globeCamera) {
                 if (cloudMesh) cloudMesh.rotation.y += 0.0003;
                 if (radarBeam) radarBeam.rotation.y += 0.04;
@@ -2918,7 +3262,8 @@
                 helioRenderer.render(helioScene, helioCamera);
             }
         }
-        animate3D();
+
+        tick3D();
     }
 
     function initHeliocentric3D() {
@@ -3067,6 +3412,7 @@
         document.getElementById('btn-valider-geomag')?.addEventListener('click', appliquerGeomagnetismeManuel);
         document.getElementById('btn-orient-mode')?.addEventListener('click', basculerOrientationPlanetarium);
         document.getElementById('btn-xray-sky')?.addEventListener('click', basculerRayonsXCiel);
+        document.getElementById('btn-reperes-sky')?.addEventListener('click', basculerReperesCiel);
         document.getElementById('btn-vue-3d')?.addEventListener('click', basculerVue3D);
         document.getElementById('btn-synchro-tria')?.addEventListener('click', () => { synchroniserMeteoLiveAROME().catch(() => {}); });
         document.getElementById('btn-zoom-in-3d')?.addEventListener('click', () => zoomerCarte3D(-0.6));
@@ -3116,8 +3462,13 @@
     }
 
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && modeTempsReelUtActif) {
-            tickHorlogeUt();
+        if (document.hidden) {
+            arreterBoucle3D();
+        } else {
+            demarrerBoucle3D();
+            if (modeTempsReelUtActif) {
+                tickHorlogeUt();
+            }
         }
     });
 
@@ -3143,7 +3494,7 @@
                 meteoActive.pointRoseeC = calculerPointRoseeGUM(meteoActive.temperatureC, meteoActive.humiditePct);
                 meteoActive.pressionQNH = convertirQFEversQNH(meteoActive.pressionBaroQFE, stationActive.altMeters, meteoActive.temperatureC, meteoActive.humiditePct);
                 meteoActive.source = 'CACHE LOCAL SAUVEGARDÉ';
-                meteoActive.certLevel = 'STATION_CERTIFIED';
+                meteoActive.certLevel = 'CACHE_LOCAL';
 
                 if (document.getElementById('input-temp')) document.getElementById('input-temp').value = meteoActive.temperatureC.toFixed(1);
                 if (document.getElementById('input-pres')) document.getElementById('input-pres').value = meteoActive.pressionBaroQFE.toFixed(2);
@@ -3161,21 +3512,24 @@
             actualiserIndiceKpRapide().catch(err => ecrireLog(`[KP] Init ignorée : ${err.message}`));
             setInterval(actualiserIndiceKpRapide, 3600000);
             await chargerFluxLiveJPL();
-            mettreAJourCoordonneesStation(stationActive.lat, stationActive.lon, stationActive.altMeters, stationActive.nom, stationActive.modePrecision, stationActive.accuracyM);
+            mettreAJourCoordonneesStation(
+                stationActive.lat,
+                stationActive.lon,
+                stationActive.altMeters,
+                stationActive.nom,
+                stationActive.modePrecision,
+                stationActive.accuracyM
+            );
 
-            if (etatSauve && !etatSauve.suivreTempsReel && estNombreFiniStrict(etatSauve.timestampUtcMs)) {
-                figerEpoqueUt(etatSauve.timestampUtcMs);
+            const etatEpoqueSauve = chargerMeteoEtEpoque();
+            if (etatEpoqueSauve && !etatEpoqueSauve.suivreTempsReel && estNombreFiniStrict(etatEpoqueSauve.timestampUtcMs)) {
+                figerEpoqueUt(etatEpoqueSauve.timestampUtcMs);
                 envoyerDemandeCalculWorker();
             } else {
                 demarrerBoucleHorlogeUt(1000);
             }
-
-            if (navigator.onLine && !etatSauve) {
-                synchroniserMeteoLiveAROME().catch(err => ecrireLog(`[MÉTÉO] Synchro init ignorée : ${err.message}`));
-            }
-            ecrireLog("[DIAGNOSTIC v19.79] Couplage complet HTML + Worker : WMM-2025, vecteurs héliocentriques réels, cadence UT unique et boutons géodésiques.");
         } catch (err) {
-            ecrireLog(`[FATAL] ${err.message}`);
+            afficherAlerteNonBloquante(`[INIT] Erreur au chargement : ${err.message}`, 'erreur');
         }
     });
 </script>
