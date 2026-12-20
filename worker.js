@@ -179,6 +179,20 @@ function calculerDeltaTSecondes(timestampSec) {
     return 62.92 + 0.32217 * t + 0.005589 * t * t;
 }
 
+function calculerEchellesTempsCoherentes(utcSec, taiMinusUtcSec = 37.0, ut1MinusUtcSec = 0.0) {
+    const ttMinusUtcSec = taiMinusUtcSec + 32.184;
+    const deltaT_TT_minus_UT1 = ttMinusUtcSec - ut1MinusUtcSec;
+
+    return {
+        utcSec,
+        ut1Sec: utcSec + ut1MinusUtcSec,
+        ttSec: utcSec + ttMinusUtcSec,
+        taiMinusUtcSec,
+        ut1MinusUtcSec,
+        deltaT_TT_minus_UT1
+    };
+}
+
 function calculerWMM2025Complet(latDeg, lonDeg, altMeters, timestampMs, coeffs) {
     if (!Array.isArray(coeffs) || coeffs.length === 0) return null;
 
@@ -647,25 +661,6 @@ function traiterCalculsWasmStricts(rawParams) {
         };
     });
 
-    function calculerEchellesTempsCoherentes(utcSec, taiMinusUtcSec = 37.0, ut1MinusUtcSec = 0.0) {
-  // TAI = UTC + (TAI - UTC)
-  // TT  = TAI + 32.184 s
-  // UT1 = UTC + (UT1 - UTC)
-  const ttMinusUtcSec = taiMinusUtcSec + 32.184;
-  const deltaT_TT_minus_UT1 = ttMinusUtcSec - ut1MinusUtcSec;
-
-  const ttSec = utcSec + ttMinusUtcSec;
-  const ut1Sec = utcSec + ut1MinusUtcSec;
-
-  return {
-    utcSec,
-    ut1Sec,
-    ttSec,
-    taiMinusUtcSec,
-    ut1MinusUtcSec,
-    deltaT_TT_minus_UT1
-  };
-    }
     self.postMessage({
         type: 'RESULTS_COMPUTE',
         bodies: resultatsAstres,
