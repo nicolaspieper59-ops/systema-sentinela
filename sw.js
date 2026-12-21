@@ -1,57 +1,60 @@
-const CACHE_NAME = 'sentinela-cache-v19.34'; // Incrémenter à chaque version
+const CACHE_NAME = 'sentinela-cache-v19.55'; // Incrémentez la version à chaque mise à jour
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './worker.js',
     './wasm_astronomie.js',
     './wasm_astronomie.wasm',
-    './flux_live.json',
     './WMM2025.COF',
-    './meteo_manager.js',
-    './three.min.js'
+    './flux_live.json',
+    './three.min.js',
+    './manifest.json'
 ];
-// Installation du Service Worker et mise en cache des actifs
+
 self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME).then((cache) => {
             return cache.addAll(ASSETS_TO_CACHE);
-        }).then(() => self.skipWaiting())
+        })
     );
+    self.skipWaiting(); // Force l'installation immédiate du nouveau SW
 });
 
-// Activation et nettoyage strict des anciens caches
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys().then((keys) => {
             return Promise.all(
-                keys.map((key) => {
-                    if (key !== CACHE_NAME) {
-                        console.log('[SW] Suppression de l\'ancien cache obsolète :', key);
-                        return caches.delete(key);
-                    }
-                })
+                keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
             );
-        }).then(() => self.clients.claim())
+        }).then(() => self.clients.claim()) // Prend le contrôle immédiat des clients ouverts
     );
 });
 
-// Interception des requêtes avec stratégie hybride (Réseau d'abord pour le code, Cache pour les ressources statiques)
 self.addEventListener('fetch', (event) => {
     const url = new URL(event.request.url);
 
-    // 1. Ne jamais mettre en cache le flux live dynamique ni le worker pour garantir la fraîcheur
-    if (url.pathname.includes('flux_live.json') || url.pathname.includes('worker.js')) {
+    // 1. STRATÉGIE NETWORK-FIRST POUR LE HTML (Force la récupération de la dernière version)
+    if (url.pathname.endsWith('.html') || url.pathname.endsWith('/') || url.pathname === self.registration.scope) {
         event.respondWith(
-            fetch(event.request).catch(() => caches.match(event.request))
+            fetch(event.request)
+                .then((networkResponse) => {
+                    return caches.open(CACHE_NAME).then((cache) => {
+                        cache.put(event.request, networkResponse.clone());
+                        return networkResponse;
+                    });
+                })
+                .catch(() => {
+                    // Repli sur le cache uniquement si l'utilisateur est totalement hors-ligne
+                    return caches.match(event.request);
+                })
         );
         return;
     }
 
-    // 2. Pour le reste des fichiers : Cache d'abord, avec mise à jour en arrière-plan
+    // 2. STRATÉGIE STALE-WHILE-REVALIDATE POUR LES AUTRES ACTIFS (Wasm, JS, JSON, etc.)
     event.respondWith(
         caches.match(event.request).then((cachedResponse) => {
             if (cachedResponse) {
-                // Optionnel : onfetch met à jour le cache en arrière-plan discrètement
                 fetch(event.request).then((networkResponse) => {
                     if (networkResponse && networkResponse.status === 200) {
                         caches.open(CACHE_NAME).then((cache) => {
