@@ -120,6 +120,7 @@ function lireDoubleOuNull(f64, outDoubleIdx, champDoubleIdx, champId = -1) {
     return estNombreFini(val) ? val : null;
 }
 
+// Dans lireOffsetsStructureWasm() de worker (12)_2.js
 function lireOffsetsStructureWasm() {
     const tailleInput = (typeof Module._tailleAstroInputParams === 'function')
         ? Number(Module._tailleAstroInputParams())
@@ -127,13 +128,16 @@ function lireOffsetsStructureWasm() {
     const tailleResult = (typeof Module._tailleAstroResult === 'function')
         ? Number(Module._tailleAstroResult())
         : 240;
+    const offsetOutput = (typeof Module._offsetAstroOutput === 'function')
+        ? Number(Module._offsetAstroOutput())
+        : tailleInput;
     const offsetBudget = (typeof Module._offsetGumUncertaintyBudget === 'function')
         ? Number(Module._offsetGumUncertaintyBudget())
         : 608;
     return {
         offsetInput: 0,
-        offsetOutput: estNombreFini(tailleInput) && tailleInput > 0 ? tailleInput : 288,
-        offsetBudget: estNombreFini(offsetBudget) && offsetBudget > 0 ? offsetBudget : 608,
+        offsetOutput: estNombreFini(offsetOutput) && offsetOutput >= 0 ? offsetOutput : 288,
+        offsetBudget: estNombreFini(offsetBudget) && offsetBudget >= 0 ? offsetBudget : 608,
         tailleInput,
         tailleResult
     };
