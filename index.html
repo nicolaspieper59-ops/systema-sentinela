@@ -372,7 +372,6 @@
     </header>
 
     <div class="grid-layout">
-        <!-- 1. TABLEAU DES ASTRES -->
         <div class="panel panel-span-full">
             <h3 class="panel-title">
                 <span>1. COORDONNÉES TOPOCENTRIQUES, TEMPS PLANÉTAIRES, EXTINCTION &amp; DISPERSION (JPL DE440s / IERS / GUM • RÉFRACTION &amp; ÉCHELLES PHYSIQUES UT/TT/JD)</span>
@@ -454,7 +453,6 @@
             </div>
         </div>
 
-        <!-- 2. GÉODÉSIE & ECEF -->
         <div class="panel">
             <h3 class="panel-title">2. GÉODÉSIE (ENDOUME / BALCON), EGM2008 &amp; BALISE</h3>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 4px;">
@@ -499,7 +497,6 @@
             </div>
         </div>
 
-        <!-- 3. CHAMP GÉOMAGNÉTIQUE WMM-2025 & MÉTÉO SPATIALE -->
         <div class="panel">
             <h3 class="panel-title">3. CHAMP GÉOMAGNÉTIQUE WMM-2025 &amp; AURORES</h3>
             <div class="metrics-grid">
@@ -544,9 +541,7 @@
             </div>
         </div>
 
-        <!-- PAIRE PAYSAGE/PORTRAIT : 4. PLANÉTARIUM IRL EN FACE DE 5. CARTE 3D INTERACTIVE -->
         <div class="paired-views-row">
-            <!-- 4. PLANÉTARIUM IRL -->
             <div class="panel">
                 <h3 class="panel-title">
                     <span>4. PLANÉTARIUM IRL (DISQUE DEMI-INF. • SUD CENTRE / NORD BORD)</span>
@@ -570,7 +565,6 @@
                 </div>
             </div>
 
-            <!-- 5. CARTE 3D INTERACTIVE -->
             <div class="panel">
                 <h3 class="panel-title">
                     <span>5. CARTE 3D INTERACTIVE (ZOOM/CLIC) &amp; MÉTÉO OPTIQUE</span>
@@ -664,7 +658,6 @@
             </div>
         </div>
 
-        <!-- PAIRE PAYSAGE : 6. SECOURS OPTIQUE & 7. CONSOLE KERNEL -->
         <div class="paired-bottom-row">
             <div class="panel">
                 <h3 class="panel-title">6. SECOURS OPTIQUE &amp; NŒUDS AZIMUT/ÉLÉVATION</h3>
@@ -725,6 +718,13 @@
         const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
         const ss = String(totalSec % 60).padStart(2, '0');
         return `${hh}:${mm}:${ss} UT`;
+    }
+
+    function obtenirMagnitudeAstre(donneesAstre) {
+        if (!donneesAstre || typeof donneesAstre !== 'object') return null;
+        if (estNombreFiniStrict(donneesAstre.magnitudeApparente)) return donneesAstre.magnitudeApparente;
+        if (estNombreFiniStrict(donneesAstre.magnitude)) return donneesAstre.magnitude;
+        return null;
     }
 
     function sontCoordonneesValides(c) {
@@ -839,6 +839,8 @@
     let vueHeliocentriqueActive = false;
     let modeCompactTableau = false;
     let modeOptiqueJumelles = false;
+    let horsBornesEphemCourant = false;
+    let budgetGumGlobalCourant = null;
 
     let baseTempsAtomiqueMs = null;
     let basePerformanceNow = performance.now();
@@ -909,8 +911,8 @@
     }));
 
     const memoireGo = navigator.deviceMemory || 4;
-    const cœursCpu = navigator.hardwareConcurrency || 4;
-    const estAppareilFaible = memoireGo <= 4 || cœursCpu <= 4;
+    const coeursCpu = navigator.hardwareConcurrency || 4;
+    const estAppareilFaible = memoireGo <= 4 || coeursCpu <= 4;
     const segmentsGlobe = estAppareilFaible ? 48 : 96;
 
     let globeScene, globeCamera, globeRenderer, earthMesh, cloudMesh, atmoMesh, radarGroup, radarBeam;
@@ -1169,6 +1171,14 @@
         return Math.sqrt(uEphem**2 + uPos**2 + uRefrac**2);
     }
 
+    function obtenirIncertitudeAstreArcsec(donneesAstre) {
+        if (donneesAstre && donneesAstre.gumBudget && estNombreFiniStrict(donneesAstre.gumBudget.combinedUncertaintyArcsec)) {
+            return donneesAstre.gumBudget.combinedUncertaintyArcsec;
+        }
+        const elApp = estNombreFiniStrict(donneesAstre?.elevationApparente) ? donneesAstre.elevationApparente : null;
+        return calculerBudgetIncertitudeGUM(elApp, stationActive.modePrecision, meteoActive.certLevel);
+    }
+
     function calculerSeeingAtmospherique(ventKmh, humiditePct, altMeters, jetStreamKmh = 45) {
         let seeingBase = 0.85;
         if (ventKmh > 50) seeingBase += 1.8;
@@ -1309,8 +1319,9 @@
         for (const [key, d] of Object.entries(derniersResultatsAstres)) {
             if (!d) continue;
             const azVal = estNombreFiniStrict(d.azimuth) ? d.azimuth : (estNombreFiniStrict(d.azim) ? d.azim : null);
-            const uc = calculerBudgetIncertitudeGUM(d.elevationApparente, stationActive.modePrecision, meteoActive.certLevel);
-            const magCorr = calculerExtinctionEtMagnitude(d.magnitude, d.elevationApparente, meteoActive.visibiliteKm);
+            const uc = obtenirIncertitudeAstreArcsec(d);
+            const magBrute = obtenirMagnitudeAstre(d);
+            const magCorr = calculerExtinctionEtMagnitude(magBrute, d.elevationApparente, meteoActive.visibiliteKm);
             const dispArcsec = calculerDispersionChromatiqueArcsec(d.elevationApparente, meteoActive.pressionBaroQFE, meteoActive.temperatureC);
             const phasePct = estNombreFiniStrict(d.illuminatedFraction) ? (d.illuminatedFraction * 100.0) : null;
             const leverStr = (estNombreFiniStrict(d.leverUT) && d.leverUT >= 0) ? formaterHeureUtDepuisHeures(d.leverUT) : '--';
@@ -1955,7 +1966,11 @@
             const dateDebut = new Date(segments[0].t_start * 1000).toISOString().substring(0, 10);
             const dateFin = new Date(segments[segments.length - 1].t_end * 1000).toISOString().substring(0, 10);
             const elPeriode = document.getElementById('lbl-flux-periode');
-            if (elPeriode) elPeriode.innerText = `${dateDebut} au ${dateFin}`;
+            if (elPeriode) {
+                elPeriode.innerText = horsBornesEphemCourant
+                    ? `${dateDebut} au ${dateFin} (HORS BORNES)`
+                    : `${dateDebut} au ${dateFin}`;
+            }
         }
     }
 
@@ -2057,8 +2072,10 @@
             document.getElementById('val-gast').innerText = '--';
         }
 
-        const ucZenith = calculerBudgetIncertitudeGUM(45, stationActive.modePrecision, meteoActive.certLevel);
-        document.getElementById('val-ephem-rms').innerText = estNombreFiniStrict(ucZenith) ? `±${ucZenith.toFixed(4)}″` : '--';
+        const ucWorker = (budgetGumGlobalCourant && estNombreFiniStrict(budgetGumGlobalCourant.combinedUncertaintyArcsec))
+            ? budgetGumGlobalCourant.combinedUncertaintyArcsec
+            : calculerBudgetIncertitudeGUM(45, stationActive.modePrecision, meteoActive.certLevel);
+        document.getElementById('val-ephem-rms').innerText = estNombreFiniStrict(ucWorker) ? `±${ucWorker.toFixed(4)}″` : '--';
 
         const timestampUtc = obtenirTimestampUTCExact();
         const dateNow = new Date(timestampUtc);
@@ -2118,8 +2135,9 @@
             tr.appendChild(tdName);
 
             const elApp = estNombreFiniStrict(donneesAstre.elevationApparente) ? donneesAstre.elevationApparente : null;
-            const ucAstre = calculerBudgetIncertitudeGUM(elApp, stationActive.modePrecision, meteoActive.certLevel);
-            const magCorrigee = calculerExtinctionEtMagnitude(donneesAstre.magnitude, elApp, meteoActive.visibiliteKm);
+            const ucAstre = obtenirIncertitudeAstreArcsec(donneesAstre);
+            const magBrute = obtenirMagnitudeAstre(donneesAstre);
+            const magCorrigee = calculerExtinctionEtMagnitude(magBrute, elApp, meteoActive.visibiliteKm);
             const dispChromArcsec = calculerDispersionChromatiqueArcsec(elApp, meteoActive.pressionBaroQFE, meteoActive.temperatureC);
 
             const champs = [
@@ -2148,7 +2166,7 @@
                     case 'dist': td.textContent = fmtNum(donneesAstre.distanceAu, 6, '', false); break;
                     case 'minmax': td.textContent = typeof donneesAstre.distanceMinMaxDisplay === 'string' && donneesAstre.distanceMinMaxDisplay.trim() ? donneesAstre.distanceMinMaxDisplay : '--'; break;
                     case 'angDiam': td.textContent = fmtNum(donneesAstre.angularDiamArcsec, 1, '″', false); break;
-                    case 'mag': td.textContent = (estNombreFiniStrict(magCorrigee) && estNombreFiniStrict(donneesAstre.magnitude)) ? `${magCorrigee.toFixed(1)} (${donneesAstre.magnitude.toFixed(1)})` : '--'; break;
+                    case 'mag': td.textContent = (estNombreFiniStrict(magCorrigee) && estNombreFiniStrict(magBrute)) ? `${magCorrigee.toFixed(1)} (${magBrute.toFixed(1)})` : '--'; break;
                     case 'disp': td.textContent = (estNombreFiniStrict(elApp) && elApp > 0 && estNombreFiniStrict(dispChromArcsec)) ? `${dispChromArcsec.toFixed(2)}″` : '--'; break;
                     case 'surfBright': td.textContent = fmtNum(donneesAstre.surfaceBrightness, 1); break;
                     case 'radVel': td.textContent = fmtNum(donneesAstre.radialVelocityKmS, 2); break;
@@ -2206,6 +2224,9 @@
 
     function mettreAJourInterface(data) {
         if (!data) return;
+        horsBornesEphemCourant = Boolean(data.horsBornesEphem);
+        budgetGumGlobalCourant = data.gumBudget || null;
+        if (matriceJplLive) afficherFenetreFlux(matriceJplLive);
         if (data.metrics) mettreAJourMetricsSolaires(data.metrics);
 
         const nEgm = estNombreFiniStrict(data.geoidOndulationM) ? data.geoidOndulationM : evaluerOndulationGeoidEGM2008(stationActive.lat, stationActive.lon);
@@ -3513,3 +3534,4 @@
 </script>
 </body>
 </html>
+```[cite: 15, 17]
