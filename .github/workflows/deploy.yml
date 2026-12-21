@@ -69,9 +69,9 @@ jobs:
             -s MODULARIZE=0 \
             -s ALLOW_MEMORY_GROWTH=1 \
             -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS='["_malloc","_free","_obtenirAdresseContextePersistant","_offsetAstroInputParams","_offsetAstroResult","_offsetMetrologyTelemetry","_offsetGumUncertaintyBudget","_chargerTableHarmoniqueEGM","_calculerOndulationGeoideEGM","_calculerParametresSiderauxEtSolaires","_evaluerPolynomeTchebychev","_calculerDepuisECEFStructure"]' \
-            -s EXPORTED_RUNTIME_METHODS='["HEAPF64","HEAP32","HEAPU8","stringToUTF8","lengthBytesUTF8"]' \
-            -o public_site/astro_engine.js
+            -s EXPORTED_FUNCTIONS='["_malloc","_free","_creerContextePersistant","_detruireContextePersistant","_executerCalculOptime","_calculerParametresSiderauxEtSolaires","_chargerCoefficientsEGM","_calculerOndulationGeoideEGM","_calculerOndulationGeoid","_tailleAstroInputParams","_tailleAstroResult","_offsetAstroOutput","_offsetGumUncertaintyBudget","_offsetAstroResult"]' \
+            -s EXPORTED_RUNTIME_METHODS='["ccall","cwrap","HEAPF64","HEAP32","HEAPU8","getValue","setValue","stringToUTF8","lengthBytesUTF8"]' \
+            -o public_site/wasm_astronomie.js
 
       - name: Generate Live JPL DE440s Chebyshev Ephemeris (flux_live.json)
         run: |
