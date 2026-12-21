@@ -441,7 +441,7 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
         eVec[0] = -sDir[0];
         eVec[1] = -sDir[1];
         eVec[2] = -sDir[2];
-        iauLd(1.0, pnat, pDir, eVec, sunDistAU, 1e-6, pld);
+        iauLd(distAU, pnat, pDir, eVec, sunDistAU, 1e-6, pld);
     }
 
     constexpr double a = RAYON_TERRE_KM;
@@ -527,18 +527,22 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     result->radialVelocityKmS = radVel;
     result->visibiliteCode = (elRefrDeg >= 0.0) ? 1 : 0;
 
+    const double haTransitDeg = iauAnpm(iauAnp(params->eraRad + lam) - raRad) * RAD2DEG;
+    const double transitOffsetHours = -haTransitDeg / (15.0 * 1.00273790935);
+    const double secDansJourUt = std::fmod(std::fmod(params->timestampSec, 86400.0) + 86400.0, 86400.0);
+    const double utHoursCourant = secDansJourUt / 3600.0;
+    const double transitUtHours = std::fmod(utHoursCourant + transitOffsetHours + 24.0, 24.0);
+
     double halfHorizonHours = -1.0;
     if (calculerDemiAngleHorairePassage(params->latDeg, result->decDeg, -0.833, &halfHorizonHours)) {
-        const double midiUtHours = std::fmod(12.0 - (params->lonDeg / 15.0) + 24.0, 24.0);
-        result->leverUT = std::fmod(midiUtHours - halfHorizonHours + 24.0, 24.0);
-        result->coucherUT = std::fmod(midiUtHours + halfHorizonHours + 24.0, 24.0);
+        result->leverUT = std::fmod(transitUtHours - halfHorizonHours + 24.0, 24.0);
+        result->coucherUT = std::fmod(transitUtHours + halfHorizonHours + 24.0, 24.0);
         result->dureeVisibiliteHeures = 2.0 * halfHorizonHours;
     }
 
     double halfCivilHours = -1.0;
     if (params->corpsType == 1 && calculerDemiAngleHorairePassage(params->latDeg, result->decDeg, -6.0, &halfCivilHours)) {
-        const double midiUtHours = std::fmod(12.0 - (params->lonDeg / 15.0) + 24.0, 24.0);
-        result->crepusculeUT = std::fmod(midiUtHours + halfCivilHours + 24.0, 24.0);
+        result->crepusculeUT = std::fmod(transitUtHours + halfCivilHours + 24.0, 24.0);
     }
 }
 
@@ -561,4 +565,4 @@ void executerCalculOptime(PersistentComputationContext* ctx, double sensorSigmaA
     calculerBudgetGUM(&(ctx->input), &(ctx->output), sensorSigmaArcsec, &(ctx->budget));
 }
 
-} // extern "C"
+}
