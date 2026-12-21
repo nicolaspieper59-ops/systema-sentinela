@@ -129,6 +129,10 @@ def evaluer_segment_tchebychev(seg, t_sec_array):
     ])
     return pos_km, vel_kms
 
+def fitter_valeurs_sur_noeuds_tchebychev(u_nodes, valeurs_1d, deg=DEGRE_TCHEBYCHEV):
+    coeffs = np.polynomial.chebyshev.chebfit(u_nodes, valeurs_1d, deg)
+    return [float(c) for c in coeffs]
+
 
 def controler_erreur_chebyshev_segment(seg, earth, astre, ts, nb_controle=25):
     t0 = float(seg["t_start"])
@@ -143,11 +147,13 @@ def controler_erreur_chebyshev_segment(seg, earth, astre, ts, nb_controle=25):
 
     n_fit = np.linalg.norm(pos_fit_km, axis=0)
     n_ref = np.linalg.norm(pos_ref_km, axis=0)
+    err_dist_km = float(np.max(np.abs(n_fit - n_ref)))
+
     denom = np.maximum(n_fit * n_ref, 1e-12)
     cos_ang = np.clip(np.sum(pos_fit_km * pos_ref_km, axis=0) / denom, -1.0, 1.0)
     err_pos_arcsec = float(np.max(np.degrees(np.arccos(cos_ang)) * 3600.0))
     err_vel_kms = float(np.max(np.linalg.norm(vel_fit_kms - vel_ref_kms, axis=0)))
-    return err_pos_arcsec, err_vel_kms
+    return err_pos_arcsec, err_vel_kms, err_dist_km
 
 
 def generer_segments_corps(nom_corps, eph, earth, ts, t_start_tt_unix, t_end_tt_unix):
@@ -156,18 +162,21 @@ def generer_segments_corps(nom_corps, eph, earth, ts, t_start_tt_unix, t_end_tt_
     rayon_km = RAYONS_EQUATORIAUX_KM.get(nom_corps, 0.0)
     astre = obtenir_astre_skyfield(eph, CORPS_MAP[nom_corps])
 
+    k = np.arange(DEGRE_TCHEBYCHEV + 1, dtype=np.float64)
+    u_nodes = -np.cos(np.pi * k / DEGRE_TCHEBYCHEV)
+
     segments = []
     max_err_pos_arcsec = 0.0
     max_err_vel_kms = 0.0
+    max_err_dist_km = 0.0
 
     cur_t = float(t_start_tt_unix)
     while cur_t < float(t_end_tt_unix) - 1e-9:
         nxt_t = min(cur_t + pas_sec, float(t_end_tt_unix))
-        n_nodes = max(DEGRE_TCHEBYCHEV + 1, 33)
-        t_nodes_sec = np.linspace(cur_t, nxt_t, n_nodes)
-        times_nodes = ts.tt_jd((t_nodes_sec / 86400.0) + 2440587.5)
+        t_cheb_sec = 0.5 * (nxt_t - cur_t) * u_nodes + 0.5 * (nxt_t + cur_t)
+        times_cheb = ts.tt_jd((t_cheb_sec / 86400.0) + 2440587.5)
 
-        obs = earth.at(times_nodes).observe(astre)
+        obs = earth.at(times_cheb).observe(astre)
         pos_km = obs.position.km
         vel_kms = obs.velocity.km_per_s
 
@@ -175,23 +184,23 @@ def generer_segments_corps(nom_corps, eph, earth, ts, t_start_tt_unix, t_end_tt_
             "t_start": float(cur_t),
             "t_end": float(nxt_t),
             "rayon_km": float(rayon_km),
-            "cx": fitter_polynome_tchebychev(t_nodes_sec, pos_km[0]),
-            "cy": fitter_polynome_tchebychev(t_nodes_sec, pos_km[1]),
-            "cz": fitter_polynome_tchebychev(t_nodes_sec, pos_km[2]),
-            "cvx": fitter_polynome_tchebychev(t_nodes_sec, vel_kms[0]),
-            "cvy": fitter_polynome_tchebychev(t_nodes_sec, vel_kms[1]),
-            "cvz": fitter_polynome_tchebychev(t_nodes_sec, vel_kms[2]),
+            "cx": fitter_valeurs_sur_noeuds_tchebychev(u_nodes, pos_km[0]),
+            "cy": fitter_valeurs_sur_noeuds_tchebychev(u_nodes, pos_km[1]),
+            "cz": fitter_valeurs_sur_noeuds_tchebychev(u_nodes, pos_km[2]),
+            "cvx": fitter_valeurs_sur_noeuds_tchebychev(u_nodes, vel_kms[0]),
+            "cvy": fitter_valeurs_sur_noeuds_tchebychev(u_nodes, vel_kms[1]),
+            "cvz": fitter_valeurs_sur_noeuds_tchebychev(u_nodes, vel_kms[2]),
         }
 
-        err_pos, err_vel = controler_erreur_chebyshev_segment(seg, earth, astre, ts)
+        err_pos, err_vel, err_dist = controler_erreur_chebyshev_segment(seg, earth, astre, ts)
         max_err_pos_arcsec = max(max_err_pos_arcsec, err_pos)
         max_err_vel_kms = max(max_err_vel_kms, err_vel)
+        max_err_dist_km = max(max_err_dist_km, err_dist)
 
         segments.append(seg)
         cur_t = nxt_t
 
-    return segments, max_err_pos_arcsec, max_err_vel_kms
-
+    return segments, max_err_pos_arcsec, max_err_vel_kms, max_err_dist_km
 
 def executer_generation(
     bsp_path="de440s.bsp",
