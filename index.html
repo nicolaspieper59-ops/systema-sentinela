@@ -553,12 +553,12 @@
                     <span style="display:flex; align-items:center; gap:3px;">
                         <span id="badge-sky-state" style="font-size:0.58rem; color:var(--amber);">--</span>
                         <button id="btn-orient-mode" class="btn-mini active" type="button">CAP QUAT.</button>
-                        <button id="btn-xray-sky" class="btn-mini active" type="button" title="Afficher/masquer le châssis de la moitié inférieure (sous-horizon)">RAYONS X</button>
+                        <button id="btn-xray-sky" class="btn-mini active" type="button" title="Afficher/masquer le paysage de la moitié inférieure (sous-horizon)">RAYONS X</button>
                         <button id="btn-reperes-sky" class="btn-mini active" type="button" title="Afficher/masquer les pointillés et délimitations">REPÈRES</button>
                     </span>
                 </h3>
                 <div style="position: relative; width: 100%; max-width: 230px; margin: 0 auto;">
-                    <canvas id="scientificPlanetariumCanvas" width="230" height="230" title="Cliquez sur un astre pour inspecter ses paramètres" aria-label="Planétarium IRL avec demi-moitié inférieure sous 0°"></canvas>
+                    <canvas id="scientificPlanetariumCanvas" width="230" height="230" title="Cliquez sur un astre pour inspecter ses paramètres" aria-label="Planétarium IRL avec moitié inférieure sous 0°"></canvas>
                 </div>
                 <div id="planetarium-selected-info" style="font-size: 8.5px; text-align: center; color: var(--sky); margin-top: 2px; min-height: 11px;">
                     Cliquez sur un astre pour afficher sa fiche rapide
@@ -920,8 +920,6 @@
     let rafGlobe3dId = null;
     let boucle3dEnCours = false;
     let ecouteursGlobeWindowEnregistres = false;
-    let gestionnaireGlobePointerMove = null;
-    let gestionnaireGlobePointerUp = null;
     let helioScene, helioCamera, helioRenderer, planetMeshes = {};
     let globeIsDragging = false;
     let globeStartPointer = { x: 0, y: 0 };
@@ -2384,7 +2382,6 @@
             return;
         }
 
-        // Compute slippy zoom level z from camera altitude above sphere
         let z = Math.round(Math.log2(9.5 / Math.max(0.015, distSurf)));
         z = Math.max(4, Math.min(16, z));
 
@@ -2654,17 +2651,13 @@
     }
 
     function dessinerPaysageReelSousHorizon(ctx, maxR, rMid, altSoleil, azRefCentre) {
-        // Projection azimut-élévation négative identique au dôme supérieur :
-        // r(alt) = rMid * (1 - 0.5 * (alt / 90)), y = +|r * cos(dAz)|, x = r * sin(dAz)
         const deg2rad = Math.PI / 180.0;
         const nEgm = evaluerOndulationGeoidEGM2008(stationActive.lat, stationActive.lon);
         const hOrtho = Math.max(0.0, stationActive.altMeters - nEgm);
 
-        // Dépression géométrique réelle de l'horizon marin/terrestre : theta_dip = arccos(R / (R + h))
         const R_TERRE = 6371000.0;
         const dipDeg = Math.acos(R_TERRE / (R_TERRE + hOrtho)) * (180.0 / Math.PI);
 
-        // Facteur d'éclairement solaire réel du paysage (jour, crépuscule, nuit)
         const lumJour = Math.max(0.06, Math.min(1.0, (altSoleil + 12.0) / 32.0));
         const facteurBrume = Math.max(0.15, Math.min(0.85, 12.0 / Math.max(2.0, meteoActive.visibiliteKm || 25)));
 
@@ -2674,14 +2667,12 @@
         ctx.closePath();
         ctx.clip();
 
-        // 1. Fond réel du paysage projeté selon l'élévation négative (0° à -90° au nadir)
         const terrainGrad = ctx.createRadialGradient(0, 0, rMid * 0.25, 0, 0, maxR);
         if (visionNocturneActive) {
             terrainGrad.addColorStop(0, '#2e0808');
             terrainGrad.addColorStop(0.55, '#1d0505');
             terrainGrad.addColorStop(1, '#100202');
         } else {
-            // Teinte réaliste sol/mer éclairée par le Soleil et atténuée par la visibilité atmosphérique
             const rMer = Math.round((24 + 52 * lumJour) * (1 - 0.35 * facteurBrume) + 140 * lumJour * facteurBrume);
             const gMer = Math.round((46 + 88 * lumJour) * (1 - 0.30 * facteurBrume) + 152 * lumJour * facteurBrume);
             const bMer = Math.round((74 + 115 * lumJour) * (1 - 0.20 * facteurBrume) + 168 * lumJour * facteurBrume);
@@ -2697,8 +2688,6 @@
         ctx.fillStyle = terrainGrad;
         ctx.fillRect(-maxR, 0, maxR * 2, maxR);
 
-        // 2. Courbes d'élévation physique réelle du paysage projetées avec la même formule r(alt)
-        // Ligne d'horizon réel dépressionné (-dipDeg) et courbes de relief côtiers/continentaux réels
         const latR = stationActive.lat * deg2rad;
         const lonR = stationActive.lon * deg2rad;
         const stratesRelief = [
@@ -2775,7 +2764,6 @@
         ctx.clearRect(0, 0, size, size);
         ctx.translate(cx, cy);
 
-        // Moitié supérieure : dôme céleste réel
         ctx.save();
         ctx.beginPath();
         ctx.arc(0, 0, maxR, Math.PI, 0, false);
@@ -2788,12 +2776,10 @@
         ctx.fill();
         ctx.restore();
 
-        // Moitié inférieure : paysage réel avec même projection azimut-élévation (activable/désactivable via RAYONS X)
         if (rayonsXCielActif) {
             dessinerPaysageReelSousHorizon(ctx, maxR, rMid, altSoleil, azRefCentre);
         }
 
-        // Étoiles du ciel supérieur
         if (sky.starAlpha > 0.02) {
             etoilesPlanisphere.forEach(s => {
                 const sx = Math.cos(s.angle) * s.dist * rHorizon;
@@ -2807,7 +2793,6 @@
             });
         }
 
-        // Repères, pointillés et délimitations (activables/désactivables via le bouton REPÈRES)
         if (reperesCielActif) {
             ctx.save();
             ctx.beginPath();
@@ -2926,7 +2911,6 @@
             }
         }
 
-        // Contour extérieur et ligne d'horizon (uniquement lorsque REPÈRES est actif, sinon contour sobre du disque)
         if (reperesCielActif) {
             ctx.beginPath();
             ctx.moveTo(-maxR, 0);
@@ -3170,7 +3154,7 @@
         });
 
         if (!ecouteursGlobeWindowEnregistres) {
-            gestionnaireGlobePointerMove = (e) => {
+            window.addEventListener('pointermove', (e) => {
                 if (!globeIsDragging || !earthMesh || !globeCamera) return;
                 const dx = e.clientX - globePrevMouse.x;
                 const dy = e.clientY - globePrevMouse.y;
@@ -3180,9 +3164,9 @@
                 const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), dy * step);
                 earthMesh.quaternion.premultiply(qYaw).premultiply(qPitch).normalize();
                 globePrevMouse = { x: e.clientX, y: e.clientY };
-            };
+            });
 
-            gestionnaireGlobePointerUp = (e) => {
+            window.addEventListener('pointerup', (e) => {
                 if (!globeIsDragging) return;
                 globeIsDragging = false;
 
@@ -3213,14 +3197,8 @@
                         }
                     }
                 }
-            };
-
-            const gestionnaireGlobePointerUpAvecTuiles = (e) => {
-                gestionnaireGlobePointerUp(e);
                 mettreAJourTuilesCarteHd();
-            };
-            window.addEventListener('pointermove', gestionnaireGlobePointerMove);
-            window.addEventListener('pointerup', gestionnaireGlobePointerUpAvecTuiles);
+            });
             ecouteursGlobeWindowEnregistres = true;
         }
 
