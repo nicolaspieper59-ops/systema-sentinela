@@ -1,5 +1,5 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.82 - Signe WMM corrigé + DeltaT dynamique + offsetAstroResult)
+ * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.83 - Vecteurs géocentriques alignés + lecture AstroResult complète)
  */
 
 let jplMatrixData = null;
@@ -169,7 +169,10 @@ function calculerAnneeDecimaleUtc(timestampMs) {
     return annee + (timestampMs - debutAnnee) / (finAnnee - debutAnnee);
 }
 
-function calculerDeltaTSecondes(timestampSec) {
+function calculerDeltaTSecondes(timestampSec, ut1UtcSec = null) {
+    if (estNombreFini(ut1UtcSec)) {
+        return 37.0 + 32.184 - ut1UtcSec;
+    }
     if (!estNombreFini(timestampSec)) return DELTA_T_DEFAUT_SEC;
     const anneeDecimale = calculerAnneeDecimaleUtc(timestampSec * 1000.0);
     if (anneeDecimale >= 2017.0 && anneeDecimale <= 2030.0) {
@@ -177,20 +180,6 @@ function calculerDeltaTSecondes(timestampSec) {
     }
     const t = anneeDecimale - 2000.0;
     return 62.92 + 0.32217 * t + 0.005589 * t * t;
-}
-
-function calculerEchellesTempsCoherentes(utcSec, taiMinusUtcSec = 37.0, ut1MinusUtcSec = 0.0) {
-    const ttMinusUtcSec = taiMinusUtcSec + 32.184;
-    const deltaT_TT_minus_UT1 = ttMinusUtcSec - ut1MinusUtcSec;
-
-    return {
-        utcSec,
-        ut1Sec: utcSec + ut1MinusUtcSec,
-        ttSec: utcSec + ttMinusUtcSec,
-        taiMinusUtcSec,
-        ut1MinusUtcSec,
-        deltaT_TT_minus_UT1
-    };
 }
 
 function calculerWMM2025Complet(latDeg, lonDeg, altMeters, timestampMs, coeffs) {
@@ -466,8 +455,8 @@ function traiterCalculsWasmStricts(rawParams) {
     const { timestampUtc, coords, meteo } = validerEntreesCalcul(rawParams);
     const timestampSec = timestampUtc / 1000.0;
 
-    const deltaTSeconds = calculerDeltaTSecondes(timestampSec);
     const ut1UtcSec = estNombreFini(iersEopCourant.ut1_utc_sec) ? iersEopCourant.ut1_utc_sec : 0.0;
+    const deltaTSeconds = calculerDeltaTSecondes(timestampSec, estNombreFini(iersEopCourant.ut1_utc_sec) ? iersEopCourant.ut1_utc_sec : null);
     const xpArcsec = estNombreFini(iersEopCourant.xp_arcsec) ? iersEopCourant.xp_arcsec : 0.0;
     const ypArcsec = estNombreFini(iersEopCourant.yp_arcsec) ? iersEopCourant.yp_arcsec : 0.0;
 
@@ -500,25 +489,23 @@ function traiterCalculsWasmStricts(rawParams) {
         : null;
 
     const dataBodies = jplMatrixData.DATA;
-    const terreRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["TERRE", "EARTH"]), tEphemerideSec);
-    const soleilRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["SOLEIL", "SUN"]), tEphemerideSec);
-    const luneRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["LUNE", "MOON"]), tEphemerideSec);
+    const soleilRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["SOLEIL", "SUN", "soleil", "sun"]), tEphemerideSec);
+    const luneRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["LUNE", "MOON", "lune", "moon"]), tEphemerideSec);
 
-    const terrePv = terreRes.segment ? evaluerSegmentJS(terreRes.segment, tEphemerideSec) : [0, 0, 0, 0, 0, 0];
-    const soleilPv = soleilRes.segment ? evaluerSegmentJS(soleilRes.segment, tEphemerideSec) : [0, 0, 0, 0, 0, 0];
+    const soleilPv = soleilRes.segment ? evaluerSegmentJS(soleilRes.segment, tEphemerideSec) : [NaN, NaN, NaN, 0, 0, 0];
     const lunePv = luneRes.segment ? evaluerSegmentJS(luneRes.segment, tEphemerideSec) : [NaN, NaN, NaN, NaN, NaN, NaN];
 
-    const sunGeoX = estNombreFini(soleilPv[0] - terrePv[0]) ? (soleilPv[0] - terrePv[0]) : 0.0;
-    const sunGeoY = estNombreFini(soleilPv[1] - terrePv[1]) ? (soleilPv[1] - terrePv[1]) : 0.0;
-    const sunGeoZ = estNombreFini(soleilPv[2] - terrePv[2]) ? (soleilPv[2] - terrePv[2]) : 0.0;
+    const sunGeoX = estNombreFini(soleilPv[0]) ? soleilPv[0] : 0.0;
+    const sunGeoY = estNombreFini(soleilPv[1]) ? soleilPv[1] : 0.0;
+    const sunGeoZ = estNombreFini(soleilPv[2]) ? soleilPv[2] : 0.0;
     const dSunEarthAu = Math.hypot(sunGeoX, sunGeoY, sunGeoZ) / UA_EN_KM;
 
-    const moonGeoX = estNombreFini(lunePv[0] - terrePv[0]) ? (lunePv[0] - terrePv[0]) : NaN;
-    const moonGeoY = estNombreFini(lunePv[1] - terrePv[1]) ? (lunePv[1] - terrePv[1]) : NaN;
-    const moonGeoZ = estNombreFini(lunePv[2] - terrePv[2]) ? (lunePv[2] - terrePv[2]) : NaN;
+    const moonGeoX = estNombreFini(lunePv[0]) ? lunePv[0] : NaN;
+    const moonGeoY = estNombreFini(lunePv[1]) ? lunePv[1] : NaN;
+    const moonGeoZ = estNombreFini(lunePv[2]) ? lunePv[2] : NaN;
 
     const resultatsAstres = {};
-    let alerteHorsBornes = Boolean(terreRes.horsBornes || soleilRes.horsBornes);
+    let alerteHorsBornes = Boolean(soleilRes.horsBornes);
 
     const { offsetOutput, offsetBudget } = lireOffsetsStructureWasm();
     const baseOffset = wasmContextPtr;
@@ -530,6 +517,8 @@ function traiterCalculsWasmStricts(rawParams) {
 
     Object.keys(dataBodies).forEach((nom) => {
         const nomLower = String(nom).toLowerCase();
+        if (nomLower === 'terre' || nomLower === 'earth') return;
+
         const segInfo = trouverSegmentTchebychev(dataBodies[nom], tEphemerideSec);
         if (!segInfo.segment) return;
         if (segInfo.horsBornes) alerteHorsBornes = true;
@@ -537,12 +526,12 @@ function traiterCalculsWasmStricts(rawParams) {
         const pv = evaluerSegmentJS(segInfo.segment, tEphemerideSec);
         if (!estNombreFini(pv[0]) || !estNombreFini(pv[1]) || !estNombreFini(pv[2])) return;
 
-        const xICRF = pv[0] - terrePv[0];
-        const yICRF = pv[1] - terrePv[1];
-        const zICRF = pv[2] - terrePv[2];
-        const vx = estNombreFini(pv[3] - terrePv[3]) ? (pv[3] - terrePv[3]) : 0.0;
-        const vy = estNombreFini(pv[4] - terrePv[4]) ? (pv[4] - terrePv[4]) : 0.0;
-        const vz = estNombreFini(pv[5] - terrePv[5]) ? (pv[5] - terrePv[5]) : 0.0;
+        const xICRF = pv[0];
+        const yICRF = pv[1];
+        const zICRF = pv[2];
+        const vx = estNombreFini(pv[3]) ? pv[3] : 0.0;
+        const vy = estNombreFini(pv[4]) ? pv[4] : 0.0;
+        const vz = estNombreFini(pv[5]) ? pv[5] : 0.0;
 
         let helioAu = null;
         let dSunAstroAu = 0.0;
@@ -569,9 +558,9 @@ function traiterCalculsWasmStricts(rawParams) {
         f64[baseDoubleIdx + 3] = vx;
         f64[baseDoubleIdx + 4] = vy;
         f64[baseDoubleIdx + 5] = vz;
-        f64[baseDoubleIdx + 6] = estNombreFini(terrePv[3]) ? terrePv[3] : 0.0;
-        f64[baseDoubleIdx + 7] = estNombreFini(terrePv[4]) ? terrePv[4] : 0.0;
-        f64[baseDoubleIdx + 8] = estNombreFini(terrePv[5]) ? terrePv[5] : 0.0;
+        f64[baseDoubleIdx + 6] = 0.0;
+        f64[baseDoubleIdx + 7] = 0.0;
+        f64[baseDoubleIdx + 8] = 0.0;
         f64[baseDoubleIdx + 9] = coords.lat;
         f64[baseDoubleIdx + 10] = coords.lon;
         f64[baseDoubleIdx + 11] = coords.alt;
@@ -615,9 +604,11 @@ function traiterCalculsWasmStricts(rawParams) {
         const leverOut = lireDoubleOuNull(f64, outDoubleIdx, 6, 6);
         const coucherOut = lireDoubleOuNull(f64, outDoubleIdx, 7, 7);
         const airMassOut = lireDoubleOuNull(f64, outDoubleIdx, 8, 8);
+        const irradianceOut = lireDoubleOuNull(f64, outDoubleIdx, 9, 9);
         const deltaTOut = lireDoubleOuNull(f64, outDoubleIdx, 10, 10);
         const ghaOut = lireDoubleOuNull(f64, outDoubleIdx, 11, 11);
         const jdeOut = lireDoubleOuNull(f64, outDoubleIdx, 12, 12);
+        const magAppOut = lireDoubleOuNull(f64, outDoubleIdx, 13, 13);
         const crepOut = lireDoubleOuNull(f64, outDoubleIdx, 17, 17);
         const visDurOut = lireDoubleOuNull(f64, outDoubleIdx, 18, 18);
         const angDiamOut = lireDoubleOuNull(f64, outDoubleIdx, 19, 19);
@@ -647,6 +638,8 @@ function traiterCalculsWasmStricts(rawParams) {
             crepusculeUT: (estNombreFini(crepOut) && crepOut >= 0) ? crepOut : null,
             dureeVisibiliteHeures: (estNombreFini(visDurOut) && visDurOut >= 0) ? visDurOut : null,
             airMass: (estNombreFini(airMassOut) && airMassOut > 0) ? airMassOut : null,
+            irradiance: (estNombreFini(irradianceOut) && irradianceOut >= 0) ? irradianceOut : null,
+            magnitudeApparente: estNombreFini(magAppOut) ? magAppOut : null,
             angularDiamArcsec: (estNombreFini(angDiamOut) && angDiamOut > 0) ? angDiamOut : null,
             illuminatedFraction: null,
             moonPhasePct: null,
