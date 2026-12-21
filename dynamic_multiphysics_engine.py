@@ -2,7 +2,7 @@
 """
 SYSTEMA SENTINELA — MOTEUR MULTIPHYSIQUE DYNAMIQUE (GÉNÉRATEUR TCHEBYCHEV TT)
 Calcule les polynômes de Tchebychev (degré 16) sur l'échelle TT à partir de Skyfield / JPL BSP,
-contrôle la précision angulaire et cinématique de tous les segments, et produit flux_live.json.
+contrôle la précision angulaire, radiale et cinématique de tous les segments, et produit flux_live.json.
 """
 
 import argparse
@@ -25,7 +25,6 @@ SEUIL_FIT_VEL_KMS = 1e-4
 CORPS_MAP = {
     "soleil": ["sun", 10],
     "lune": ["moon", 301],
-    "terre": ["earth", 399],
     "mercure": ["mercury barycenter", "mercury", 1],
     "venus": ["venus barycenter", "venus", 2],
     "mars": ["mars barycenter", "mars", 4],
@@ -40,7 +39,6 @@ RAYONS_EQUATORIAUX_KM = {
     "lune": 1737.4,
     "mercure": 2439.7,
     "venus": 6051.8,
-    "terre": 6378.137,
     "mars": 3396.2,
     "jupiter": 71492.0,
     "saturne": 60268.0,
@@ -51,7 +49,6 @@ RAYONS_EQUATORIAUX_KM = {
 PAS_HEURES_MAP = {
     "soleil": 1.0 / 60.0,
     "lune": 1.0 / 60.0,
-    "terre": 0.5,
     "mercure": 0.5,
     "venus": 0.5,
     "mars": 0.5,
