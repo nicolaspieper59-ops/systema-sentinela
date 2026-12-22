@@ -224,17 +224,19 @@ def executer_generation(
     data_bloc = {}
     pire_pos_arcsec = 0.0
     pire_vel_kms = 0.0
+    pire_dist_km = 0.0
 
     for nom_corps in CORPS_MAP:
-        segs, err_pos, err_vel = generer_segments_corps(
+        segs, err_pos, err_vel, err_dist = generer_segments_corps(
             nom_corps, eph, earth, ts, t_start_tt_unix, t_end_tt_unix
         )
         data_bloc[nom_corps] = segs
         pire_pos_arcsec = max(pire_pos_arcsec, err_pos)
         pire_vel_kms = max(pire_vel_kms, err_vel)
+        pire_dist_km = max(pire_dist_km, err_dist)
         print(
             f"[CORPS] {nom_corps:<8} | {len(segs):>4} segs | "
-            f"err_pos={err_pos:.5f}\" | err_vel={err_vel:.2e} km/s"
+            f"err_pos={err_pos:.5f}\" | err_vel={err_vel:.2e} km/s | err_dist={err_dist:.4f} km"
         )
 
     payload = {
@@ -246,6 +248,7 @@ def executer_generation(
             "station_reference": {"lat": lat, "lon": lon, "alt": alt},
             "controle_fit_max_arcsec": pire_pos_arcsec,
             "controle_fit_max_vel_kms": pire_vel_kms,
+            "controle_fit_max_dist_km": pire_dist_km,
             "iers_eop": eop,
         },
         "DATA": data_bloc,
@@ -256,7 +259,7 @@ def executer_generation(
 
     print(
         f"[SUCCÈS] {output_json} généré | pire_pos={pire_pos_arcsec:.5f}\" | "
-        f"pire_vel={pire_vel_kms:.2e} km/s"
+        f"pire_vel={pire_vel_kms:.2e} km/s | pire_dist={pire_dist_km:.4f} km"
     )
     if pire_pos_arcsec > SEUIL_FIT_ARCSEC or pire_vel_kms > SEUIL_FIT_VEL_KMS:
         print(
