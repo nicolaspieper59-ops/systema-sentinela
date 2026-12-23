@@ -564,9 +564,8 @@ void executerCalculOptime(PersistentComputationContext* ctx, double sensorSigmaA
     calculerDepuisECEFStructure(&(ctx->input), &(ctx->output));
     calculerBudgetGUM(&(ctx->input), &(ctx->output), sensorSigmaArcsec, &(ctx->budget));
 }
-// À ajouter dans astro_engine (7)_2.cpp
+
 EMSCRIPTEN_KEEPALIVE
 size_t offsetAstroOutput() { return offsetof(PersistentComputationContext, output); }
 
-}
 }
