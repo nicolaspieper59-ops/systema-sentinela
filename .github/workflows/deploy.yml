@@ -35,22 +35,24 @@ jobs:
         with:
           version: '3.1.56'
 
-      - name: Download & Build IAU SOFA C Library
+      - name: Build Vendored IAU SOFA C Library
         run: |
           set -euo pipefail
           mkdir -p sofa_build
-          cd sofa_build
-          # Remplacer l'URL ci-dessous par l'archive officielle IAU SOFA C actuelle si nécessaire
-          curl -fL --retry 3 --retry-delay 5 "https://www.iausofa.org/2023_1011_C/sofa_c-20231011.tar.gz" -o sofa_c.tar.gz
-          tar -xzf sofa_c.tar.gz
-          SRC_DIR=$(find . -type d -name "src" | head -n 1)
-          test -n "$SRC_DIR"
-          (
-            cd "$SRC_DIR"
-            emcc -O3 -c *.c
-            emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" *.o
-            cp sofa.h sofam.h "$GITHUB_WORKSPACE/sofa_build/"
-          )
+          SOFA_SRC="$GITHUB_WORKSPACE/src/src"
+          test -d "$SOFA_SRC"
+          test -f "$SOFA_SRC/sofa.h"
+          test -f "$SOFA_SRC/sofam.h"
+
+          cd "$SOFA_SRC"
+          for source in *.c; do
+            if [ "$source" = "t_sofa_c.c" ]; then
+              continue
+            fi
+            emcc -O3 -I. -c "$source" -o "$GITHUB_WORKSPACE/sofa_build/${source%.c}.o"
+          done
+          emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" "$GITHUB_WORKSPACE"/sofa_build/*.o
+          cp sofa.h sofam.h "$GITHUB_WORKSPACE/sofa_build/"
 
       - name: Compile C++ Astro Engine to WebAssembly
         run: |
