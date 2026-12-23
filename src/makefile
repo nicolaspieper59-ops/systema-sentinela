@@ -2,26 +2,28 @@
 
 CC = emcc
 CXX = em++
-CFLAGS_C = -O3 -I lib/sofa/src -I src/
-CXXFLAGS = -O3 -Wall -Wextra -std=c++17 -I lib/sofa/src -I src/
+SOFA_DIR = src
+CFLAGS_C = -O3 -I $(SOFA_DIR)
+CXXFLAGS = -O3 -Wall -Wextra -std=c++17 -I $(SOFA_DIR)
 TARGET = ../wasm_astronomie.js
 
-SRCS_C = $(wildcard lib/sofa/src/*.c)
+SRCS_C = $(wildcard $(SOFA_DIR)/*.c)
 OBJS_C = $(SRCS_C:.c=.o)
-SRCS_CPP = src/astro_engine.cpp
+SRCS_CPP = astro_engine.cpp
 
 EXPORTS = "[\
 '_creerContextePersistant',\
 '_detruireContextePersistant',\
 '_executerCalculOptime',\
 '_calculerParametresSiderauxEtSolaires',\
+'_calculerERA',\
 '_chargerCoefficientsEGM',\
 '_calculerOndulationGeoideEGM',\
-'_calculerOndulationGeoid',\
 '_tailleAstroInputParams',\
 '_tailleAstroResult',\
-'_offsetGumUncertaintyBudget',\
 '_offsetAstroResult',\
+'_offsetAstroOutput',\
+'_offsetGumUncertaintyBudget',\
 '_malloc',\
 '_free'\
 ]"
@@ -30,7 +32,7 @@ EXTRA_METHODS = "['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']"
 
 all: $(TARGET)
 
-lib/sofa/src/%.o: lib/sofa/src/%.c
+$(SOFA_DIR)/%.o: $(SOFA_DIR)/%.c
 	$(CC) $(CFLAGS_C) -c $< -o $@
 
 $(TARGET): $(SRCS_CPP) $(OBJS_C)

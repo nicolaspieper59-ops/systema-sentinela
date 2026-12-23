@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';
+const CACHE_NAME = 'sentinela-cache-v19.56';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
@@ -8,7 +8,10 @@ const ASSETS_TO_CACHE = [
     './WMM2025.COF',
     './flux_live.json',
     './three.min.js',
-    './manifest.json'
+    './manifest.json',
+    './textures/earth_atmos_2048.jpg',
+    './textures/earth_normal_2048.jpg',
+    './textures/earth_specular_2048.jpg'
 ];
 
 self.addEventListener('install', (event) => {

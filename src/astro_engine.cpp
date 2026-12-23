@@ -276,7 +276,7 @@ void calculerParametresSiderauxEtSolaires(double timestampUt1Sec, double lonDeg,
     const double jdTt = jdUt1 + (std::isfinite(deltaTSeconds) ? deltaTSeconds : 69.184) / 86400.0;
 
     const double gmst = iauGmst06(jdUt1, 0.0, jdTt, 0.0);
-    const double gastRad = iauAnp(gmst + iauEe06a(jdUt1, 0.0));
+    const double gastRad = iauAnp(gmst + iauEe06a(jdTt, 0.0));
 
     const double T = (jdTt - 2451545.0) / 36525.0;
     const double epsRad = iauObl06(jdTt, 0.0);
@@ -302,6 +302,13 @@ void calculerParametresSiderauxEtSolaires(double timestampUt1Sec, double lonDeg,
     out4[1] = epsRad * RAD2DEG;
     out4[2] = sunTrueLongDeg;
     out4[3] = gastRad * RAD2DEG;
+}
+
+EMSCRIPTEN_KEEPALIVE
+double calculerERA(double timestampUt1Sec) {
+    if (!std::isfinite(timestampUt1Sec)) return NAN;
+    const double jdUt1 = 2440587.5 + timestampUt1Sec / 86400.0;
+    return iauAnp(iauEra00(jdUt1, 0.0));
 }
 
 static double calculerRefractionHumideRad(double elGeomDeg, double tempC, double presHpa, double humiditePct) {
@@ -420,6 +427,13 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
         result->visibiliteCode = 0;
         return;
     }
+    if (!std::isfinite(params->latDeg) || !std::isfinite(params->lonDeg) ||
+        params->latDeg < -90.0 || params->latDeg > 90.0 ||
+        params->lonDeg < -180.0 || params->lonDeg > 180.0 ||
+        !std::isfinite(params->altM)) {
+        result->visibiliteCode = 0;
+        return;
+    }
 
     const double distKm = std::hypot(params->xICRF_km, std::hypot(params->yICRF_km, params->zICRF_km));
     if (distKm < 1e-6) {
@@ -428,20 +442,27 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     }
 
     double distAU = distKm / UA_EN_KM;
-    const double pnat[3] = { params->xICRF_km / UA_EN_KM, params->yICRF_km / UA_EN_KM, params->zICRF_km / UA_EN_KM };
+    double pnat[3] = { params->xICRF_km / UA_EN_KM, params->yICRF_km / UA_EN_KM, params->zICRF_km / UA_EN_KM };
     double pld[3] = { pnat[0], pnat[1], pnat[2] };
 
     const double sunDistKm = std::hypot(params->sunX_km, std::hypot(params->sunY_km, params->sunZ_km));
     if (params->corpsType != 1 && sunDistKm > 1e3) {
         double pDir[3], sDir[3], eVec[3];
         iauPn(pnat, &distAU, pDir);
-        const double sunDistAU = sunDistKm / UA_EN_KM;
-        const double sVec[3] = { params->sunX_km / UA_EN_KM, params->sunY_km / UA_EN_KM, params->sunZ_km / UA_EN_KM };
+        double sunDistAU = sunDistKm / UA_EN_KM;
+        double sVec[3] = { params->sunX_km / UA_EN_KM, params->sunY_km / UA_EN_KM, params->sunZ_km / UA_EN_KM };
         iauPn(sVec, &sunDistAU, sDir);
         eVec[0] = -sDir[0];
         eVec[1] = -sDir[1];
         eVec[2] = -sDir[2];
-        iauLd(distAU, pnat, pDir, eVec, sunDistAU, 1e-6, pld);
+
+        double q[3];
+        q[0] = pnat[0] - sVec[0];
+        q[1] = pnat[1] - sVec[1];
+        q[2] = pnat[2] - sVec[2];
+        double qDist = 0.0;
+        iauPn(q, &qDist, q);
+        iauLd(1.0, pnat, q, eVec, sunDistAU, 1e-6, pld);
     }
 
     constexpr double a = RAYON_TERRE_KM;
@@ -454,12 +475,10 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     const double cosPhi = std::cos(phi);
     const double N = a / std::sqrt(1.0 - e2 * sinPhi * sinPhi);
 
-    const double lstRad = params->eraRad + lam;
-    const double cosLst = std::cos(lstRad);
-    const double sinLst = std::sin(lstRad);
-
-    const double xObsKm = (N + hKm) * cosPhi * cosLst;
-    const double yObsKm = (N + hKm) * cosPhi * sinLst;
+    const double cosLam = std::cos(lam);
+    const double sinLam = std::sin(lam);
+    const double xObsKm = (N + hKm) * cosPhi * cosLam;
+    const double yObsKm = (N + hKm) * cosPhi * sinLam;
     const double zObsKm = (N * (1.0 - e2) + hKm) * sinPhi;
 
     const double xpRad = (std::isfinite(params->xpSec) ? params->xpSec : 0.0) * (DEG2RAD / 3600.0);
@@ -469,26 +488,44 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     double rpom[3][3];
     iauPom00(xpRad, ypRad, spRad, rpom);
 
-    const double obsItrsAu[3] = { xObsKm / UA_EN_KM, yObsKm / UA_EN_KM, zObsKm / UA_EN_KM };
-    double obsPomAu[3];
-    iauTrxp(rpom, obsItrsAu, obsPomAu);
+    double xCio = 0.0, yCio = 0.0;
+    iauXy06(jdTt, 0.0, &xCio, &yCio);
+    const double sCio = iauS06(jdTt, 0.0, xCio, yCio);
+    double rc2i[3][3], rc2t[3][3];
+    iauC2ixys(xCio, yCio, sCio, rc2i);
+    const double eraRad = iauAnp(params->eraRad);
+    iauC2tcio(rc2i, eraRad, rpom, rc2t);
 
-    const double pTopo[3] = {
-        pld[0] - obsPomAu[0],
-        pld[1] - obsPomAu[1],
-        pld[2] - obsPomAu[2]
+    double obsItrsAu[3] = { xObsKm / UA_EN_KM, yObsKm / UA_EN_KM, zObsKm / UA_EN_KM };
+    double targetItrsAu[3];
+    iauRxp(rc2t, pld, targetItrsAu);
+
+    double pTopo[3] = {
+        targetItrsAu[0] - obsItrsAu[0],
+        targetItrsAu[1] - obsItrsAu[1],
+        targetItrsAu[2] - obsItrsAu[2]
     };
 
     double topoDistAU = 0.0;
-    double uTopo[3];
-    iauPn(pTopo, &topoDistAU, uTopo);
+    double uTopoItrs[3];
+    iauPn(pTopo, &topoDistAU, uTopoItrs);
 
+    double pTopoGcrs[3], uTopoGcrs[3];
+    iauTrxp(rc2t, pTopo, pTopoGcrs);
+    double topoDistGcrsAU = 0.0;
+    iauPn(pTopoGcrs, &topoDistGcrsAU, uTopoGcrs);
     double raRad = 0.0, decRad = 0.0;
-    iauC2s(uTopo, &raRad, &decRad);
+    iauC2s(uTopoGcrs, &raRad, &decRad);
 
-    const double haRad = iauAnpm(lstRad - raRad);
-    double azRad = 0.0, elGeomRad = 0.0;
-    iauHd2ae(haRad, decRad, phi, &azRad, &elGeomRad);
+    double east[3] = {-sinLam, cosLam, 0.0};
+    double north[3] = {-sinPhi * cosLam, -sinPhi * sinLam, cosPhi};
+    double up[3] = {cosPhi * cosLam, cosPhi * sinLam, sinPhi};
+    const double eastComp = iauPdp(east, uTopoItrs);
+    const double northComp = iauPdp(north, uTopoItrs);
+    const double upComp = iauPdp(up, uTopoItrs);
+    const double horizon = std::hypot(eastComp, northComp);
+    const double azRad = iauAnp(std::atan2(eastComp, northComp));
+    const double elGeomRad = std::atan2(upComp, horizon);
 
     const double elGeomDeg = elGeomRad * RAD2DEG;
     const double elRefrRad = elGeomRad + calculerRefractionHumideRad(
@@ -498,7 +535,7 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     const double relVx = params->vx_km_s - params->earthVx_km_s;
     const double relVy = params->vy_km_s - params->earthVy_km_s;
     const double relVz = params->vz_km_s - params->earthVz_km_s;
-    const double radVel = relVx * uTopo[0] + relVy * uTopo[1] + relVz * uTopo[2];
+    const double radVel = relVx * uTopoGcrs[0] + relVy * uTopoGcrs[1] + relVz * uTopoGcrs[2];
 
     double angDiamArcsec = -1.0;
     if (params->rayonAstreKm > 0.0 && topoDistAU > 0.0) {
@@ -518,8 +555,8 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     result->elevRefractee = elRefrDeg;
     result->raDeg = iauAnp(raRad) * RAD2DEG;
     result->decDeg = decRad * RAD2DEG;
-    result->distUA = topoDistAU;
-    result->ghaDeg = iauAnp(params->eraRad - raRad) * RAD2DEG;
+    result->distUA = topoDistGcrsAU;
+    result->ghaDeg = iauAnp(eraRad - raRad) * RAD2DEG;
     result->airMass = airMass;
     result->deltaT = params->deltaTSeconds;
     result->jde = jdTt;
@@ -527,7 +564,7 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     result->radialVelocityKmS = radVel;
     result->visibiliteCode = (elRefrDeg >= 0.0) ? 1 : 0;
 
-    const double haTransitDeg = iauAnpm(iauAnp(params->eraRad + lam) - raRad) * RAD2DEG;
+    const double haTransitDeg = iauAnpm(iauAnp(eraRad + lam) - raRad) * RAD2DEG;
     const double transitOffsetHours = -haTransitDeg / (15.0 * 1.00273790935);
     const double secDansJourUt = std::fmod(std::fmod(params->timestampSec, 86400.0) + 86400.0, 86400.0);
     const double utHoursCourant = secDansJourUt / 3600.0;

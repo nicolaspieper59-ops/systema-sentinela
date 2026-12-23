@@ -31,8 +31,8 @@ jobs:
           echo "=== 1. Annulation des runs bloqués (queued / in_progress / waiting) ==="
           for status in queued in_progress waiting; do
             gh api --paginate "repos/$REPO/actions/runs?status=$status&per_page=100" \
-              --jq ".workflow_runs[] | select(.id != $CURRENT_RUN_ID) | .id" | while read -r run_id; do
-                if [ -n "$run_id" ]; then
+              --jq ".workflow_runs[].id" | while read -r run_id; do
+                if [ -n "$run_id" ] && [ "$run_id" != "$CURRENT_RUN_ID" ]; then
                   echo "Annulation du run #$run_id (statut: $status)..."
                   gh api -X POST "repos/$REPO/actions/runs/$run_id/cancel" || true
                 fi
@@ -40,8 +40,15 @@ jobs:
           done
 
           echo "=== 2. Suppression des anciens runs terminés (conservation des $KEEP_LAST plus récents) ==="
+          case "$KEEP_LAST" in
+            ''|*[!0-9]*)
+              echo "KEEP_LAST doit être un entier positif." >&2
+              exit 1
+              ;;
+          esac
           gh api --paginate "repos/$REPO/actions/runs?status=completed&per_page=100" \
-            --jq ".workflow_runs | sort_by(.created_at) | reverse | .[$KEEP_LAST:] | .[].id" | while read -r run_id; do
+            --jq ".workflow_runs | group_by(.workflow_id)[] | sort_by(.created_at) | reverse | .[$KEEP_LAST:] | .[].id" \
+            | while read -r run_id; do
               if [ -n "$run_id" ]; then
                 echo "Suppression du run terminé #$run_id..."
                 gh api -X DELETE "repos/$REPO/actions/runs/$run_id" || true

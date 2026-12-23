@@ -411,8 +411,7 @@ function trouverSegmentTchebychev(segments, tSec) {
         .filter(s => s && estNombreFini(s.t_start) && estNombreFini(s.t_end))
         .sort((a, b) => a.t_start - b.t_start);
     if (trie.length === 0) return { segment: null, horsBornes: true };
-    if (tSec < trie[0].t_start) return { segment: trie[0], horsBornes: true };
-    return { segment: trie[trie.length - 1], horsBornes: true };
+    return { segment: null, horsBornes: true };
 }
 
 function evaluerChebyshevJS(c, x) {
@@ -468,13 +467,16 @@ function traiterCalculsWasmStricts(rawParams) {
     const tUt1Sec = timestampSec + ut1UtcSec;
 
     const metricsPtr = Module._malloc(4 * 8);
-    let gastDeg, obliquiteDeg, sunTrueLong, eqTempsMin;
+    let gastDeg, obliquiteDeg, sunTrueLong, eqTempsMin, eraRad;
     try {
         Module._calculerParametresSiderauxEtSolaires(tUt1Sec, coords.lon, deltaTSeconds, metricsPtr);
         eqTempsMin = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 0, NaN);
         obliquiteDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 1, NaN);
         sunTrueLong = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 2, NaN);
         gastDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 3, NaN);
+        eraRad = (typeof Module._calculerERA === 'function')
+            ? Module._calculerERA(tUt1Sec)
+            : NaN;
     } finally {
         Module._free(metricsPtr);
     }
@@ -495,9 +497,11 @@ function traiterCalculsWasmStricts(rawParams) {
     const dataBodies = jplMatrixData.DATA;
     const soleilRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["SOLEIL", "SUN", "soleil", "sun"]), tEphemerideSec);
     const luneRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["LUNE", "MOON", "lune", "moon"]), tEphemerideSec);
+    const terreRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["TERRE", "EARTH", "terre", "earth"]), tEphemerideSec);
 
     const soleilPv = soleilRes.segment ? evaluerSegmentJS(soleilRes.segment, tEphemerideSec) : [NaN, NaN, NaN, 0, 0, 0];
     const lunePv = luneRes.segment ? evaluerSegmentJS(luneRes.segment, tEphemerideSec) : [NaN, NaN, NaN, NaN, NaN, NaN];
+    const terrePv = terreRes.segment ? evaluerSegmentJS(terreRes.segment, tEphemerideSec) : [NaN, NaN, NaN, 0, 0, 0];
 
     const sunGeoX = estNombreFini(soleilPv[0]) ? soleilPv[0] : 0.0;
     const sunGeoY = estNombreFini(soleilPv[1]) ? soleilPv[1] : 0.0;
@@ -562,13 +566,13 @@ function traiterCalculsWasmStricts(rawParams) {
         f64[baseDoubleIdx + 3] = vx;
         f64[baseDoubleIdx + 4] = vy;
         f64[baseDoubleIdx + 5] = vz;
-        f64[baseDoubleIdx + 6] = 0.0;
-        f64[baseDoubleIdx + 7] = 0.0;
-        f64[baseDoubleIdx + 8] = 0.0;
+        f64[baseDoubleIdx + 6] = estNombreFini(terrePv[3]) ? terrePv[3] : 0.0;
+        f64[baseDoubleIdx + 7] = estNombreFini(terrePv[4]) ? terrePv[4] : 0.0;
+        f64[baseDoubleIdx + 8] = estNombreFini(terrePv[5]) ? terrePv[5] : 0.0;
         f64[baseDoubleIdx + 9] = coords.lat;
         f64[baseDoubleIdx + 10] = coords.lon;
         f64[baseDoubleIdx + 11] = coords.alt;
-        f64[baseDoubleIdx + 12] = estNombreFini(gastDeg) ? (gastDeg * (Math.PI / 180.0)) : 0.0;
+        f64[baseDoubleIdx + 12] = estNombreFini(eraRad) ? eraRad : 0.0;
         f64[baseDoubleIdx + 13] = xpArcsec;
         f64[baseDoubleIdx + 14] = ypArcsec;
         f64[baseDoubleIdx + 15] = meteo.tempC;

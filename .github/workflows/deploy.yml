@@ -35,18 +35,14 @@ jobs:
         with:
           version: '3.1.56'
 
-      - name: Download & Build IAU SOFA C Library
+      - name: Build Tracked IAU SOFA C Library
         run: |
           set -euo pipefail
           mkdir -p sofa_build
-          cd sofa_build
-          # Remplacer l'URL ci-dessous par l'archive officielle IAU SOFA C actuelle si nécessaire
-          curl -fL --retry 3 --retry-delay 5 "https://www.iausofa.org/2023_1011_C/sofa_c-20231011.tar.gz" -o sofa_c.tar.gz
-          tar -xzf sofa_c.tar.gz
-          SRC_DIR=$(find . -type d -name "src" | head -n 1)
-          test -n "$SRC_DIR"
+          test -f src/src/sofa.h
+          test -f src/src/sofam.h
           (
-            cd "$SRC_DIR"
+            cd src/src
             emcc -O3 -c *.c
             emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" *.o
             cp sofa.h sofam.h "$GITHUB_WORKSPACE/sofa_build/"
@@ -75,7 +71,7 @@ jobs:
             -s MODULARIZE=0 \
             -s ALLOW_MEMORY_GROWTH=1 \
             -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS='["_malloc","_free","_creerContextePersistant","_detruireContextePersistant","_executerCalculOptime","_calculerDepuisECEFStructure","_calculerParametresSiderauxEtSolaires","_chargerCoefficientsEGM","_calculerOndulationGeoideEGM","_tailleAstroInputParams","_tailleAstroResult","_offsetAstroOutput","_offsetGumUncertaintyBudget"]' \
+            -s EXPORTED_FUNCTIONS='["_malloc","_free","_creerContextePersistant","_detruireContextePersistant","_executerCalculOptime","_calculerDepuisECEFStructure","_calculerParametresSiderauxEtSolaires","_calculerERA","_chargerCoefficientsEGM","_calculerOndulationGeoideEGM","_tailleAstroInputParams","_tailleAstroResult","_offsetAstroResult","_offsetAstroOutput","_offsetGumUncertaintyBudget"]' \
             -s EXPORTED_RUNTIME_METHODS='["HEAPF64","HEAP32","HEAPU8","stringToUTF8","lengthBytesUTF8"]' \
             -o public_site/wasm_astronomie.js
 
