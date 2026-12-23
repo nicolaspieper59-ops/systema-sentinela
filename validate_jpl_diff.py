@@ -235,7 +235,7 @@ def executer_validation(
     donnees_jpl = charger_csv_jpl_horizons(chemin_csv)
     if not donnees_jpl:
         print("[AVERTISSEMENT] Aucune donnée valide trouvée dans le CSV.")
-        return
+        return False
 
     try:
         ts = load.timescale()
@@ -274,7 +274,7 @@ def executer_validation(
 
     if not erreurs_arcsec:
         print("[ERREUR] Aucun calcul n'a pu être effectué.")
-        return
+        return False
 
     erreur_max = max(erreurs_arcsec)
     erreur_moy = sum(erreurs_arcsec) / len(erreurs_arcsec)
@@ -289,8 +289,10 @@ def executer_validation(
 
     if erreur_max <= seuil_arcsec:
         print(f"OK : Écart maximal <= {seuil_arcsec:.4f} arcsecondes.")
+        return True
     else:
         print(f"ATTENTION : L'écart maximal ({erreur_max:.4f}\") dépasse le seuil de {seuil_arcsec:.4f}\".")
+        return False
 
 
 if __name__ == "__main__":
@@ -316,7 +318,7 @@ if __name__ == "__main__":
     parser.add_argument("--pres-hpa", type=float, default=None, help="Pression (hPa / mbar) pour réfraction optionnelle")
     args = parser.parse_args()
 
-    executer_validation(
+    valide = executer_validation(
         args.csv,
         args.corps,
         bsp_path=args.bsp,
@@ -329,3 +331,4 @@ if __name__ == "__main__":
         temp_c=args.temp_c,
         pres_hpa=args.pres_hpa,
     )
+    sys.exit(0 if valide else 1)

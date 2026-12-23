@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   schedule:
     - cron: '0 */6 * * *'
   workflow_dispatch:
@@ -15,6 +18,8 @@ concurrency:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -35,19 +40,19 @@ jobs:
         with:
           version: '3.1.56'
 
-      - name: Download & Build IAU SOFA C Library
+      - name: Build Tracked IAU SOFA C Library
         run: |
           set -euo pipefail
           mkdir -p sofa_build
-          cd sofa_build
-          # Remplacer l'URL ci-dessous par l'archive officielle IAU SOFA C actuelle si nécessaire
-          curl -fL --retry 3 --retry-delay 5 "https://www.iausofa.org/2023_1011_C/sofa_c-20231011.tar.gz" -o sofa_c.tar.gz
-          tar -xzf sofa_c.tar.gz
-          SRC_DIR=$(find . -type d -name "src" | head -n 1)
-          test -n "$SRC_DIR"
+          test -f src/src/sofa.h
+          test -f src/src/sofam.h
           (
-            cd "$SRC_DIR"
-            emcc -O3 -c *.c
+            cd src/src
+            for source in *.c; do
+              if [ "$source" != "t_sofa_c.c" ]; then
+                emcc -O3 -I . -c "$source"
+              fi
+            done
             emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" *.o
             cp sofa.h sofam.h "$GITHUB_WORKSPACE/sofa_build/"
           )
@@ -75,7 +80,7 @@ jobs:
             -s MODULARIZE=0 \
             -s ALLOW_MEMORY_GROWTH=1 \
             -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS='["_malloc","_free","_creerContextePersistant","_detruireContextePersistant","_executerCalculOptime","_calculerDepuisECEFStructure","_calculerParametresSiderauxEtSolaires","_chargerCoefficientsEGM","_calculerOndulationGeoideEGM","_tailleAstroInputParams","_tailleAstroResult","_offsetAstroOutput","_offsetGumUncertaintyBudget"]' \
+            -s EXPORTED_FUNCTIONS='["_malloc","_free","_creerContextePersistant","_detruireContextePersistant","_executerCalculOptime","_calculerDepuisECEFStructure","_calculerParametresSiderauxEtSolaires","_calculerERA","_chargerCoefficientsEGM","_calculerOndulationGeoideEGM","_tailleAstroInputParams","_tailleAstroResult","_offsetAstroResult","_offsetAstroOutput","_offsetGumUncertaintyBudget"]' \
             -s EXPORTED_RUNTIME_METHODS='["HEAPF64","HEAP32","HEAPU8","stringToUTF8","lengthBytesUTF8"]' \
             -o public_site/wasm_astronomie.js
 
@@ -174,6 +179,61 @@ jobs:
 
           print(f"Vérification OK : time_scale={almanach.get('time_scale')}, erreur_fit_max={err:.6f} arcsec")
           EOF
+
+      - name: Upload generated site
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-site
+          path: public_site/
+          if-no-files-found: error
+
+  publish-github-pages:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build-and-deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Download generated site
+        uses: actions/download-artifact@v4
+        with:
+          name: public-site
+          path: generated_site
+
+      - name: Publish updated flux and rebuild GitHub Pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -s generated_site/flux_live.json
+          cp generated_site/flux_live.json flux_live.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add flux_live.json
+          if git diff --cached --quiet; then
+            echo "Le flux live n'a pas changé; aucune publication nécessaire."
+            exit 0
+          fi
+          git commit -m "chore(astro): mise à jour automatique du flux live [skip ci]"
+          git push origin HEAD:main
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+
+  deploy-cloudflare:
+    if: github.ref == 'refs/heads/main'
+    needs: build-and-deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download generated site
+        uses: actions/download-artifact@v4
+        with:
+          name: public-site
+          path: public_site
 
       - name: Deploy to Cloudflare Pages
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''

@@ -1,1 +1,10 @@
- 
+{
+  "name": "SYSTEMA SENTINELA",
+  "short_name": "Sentinela",
+  "description": "Calculateur astronomique et géodésique hors ligne",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#02040a",
+  "theme_color": "#f0f2f5",
+  "lang": "fr"
+}
