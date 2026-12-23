@@ -73,9 +73,10 @@ jobs:
             -s MODULARIZE=0 \
             -s ALLOW_MEMORY_GROWTH=1 \
             -s INITIAL_MEMORY=33554432 \
-            -s EXPORTED_FUNCTIONS='["_malloc","_free","_creerContextePersistant","_executerCalculOptime","_calculerParametresSiderauxEtSolaires","_chargerCoefficientsEGM","_calculerOndulationGeoideEGM","_calculerOndulationGeoid","_tailleAstroInputParams","_tailleAstroResult","_offsetAstroOutput","_offsetGumUncertaintyBudget","_offsetAstroResult"]' \
+            -s EXPORTED_FUNCTIONS='["_malloc","_free","_creerContextePersistant","_detruireContextePersistant","_executerCalculOptime","_calculerDepuisECEFStructure","_calculerParametresSiderauxEtSolaires","_chargerCoefficientsEGM","_calculerOndulationGeoideEGM","_tailleAstroInputParams","_tailleAstroResult","_offsetAstroOutput","_offsetGumUncertaintyBudget","_offsetAstroResult"]' \
             -s EXPORTED_RUNTIME_METHODS='["HEAPF64","HEAP32","HEAPU8","stringToUTF8","lengthBytesUTF8"]' \
             -o public_site/wasm_astronomie.js
+        
 
       - name: Generate Live JPL DE440s Chebyshev Ephemeris (flux_live.json)
         run: |
@@ -174,10 +175,8 @@ jobs:
           EOF
 
       - name: Deploy to Cloudflare Pages
-        if: env.CF_API_TOKEN != '' && env.CF_ACCOUNT_ID != ''
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         env:
-          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
