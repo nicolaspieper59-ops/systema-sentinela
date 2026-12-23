@@ -1,0 +1,51 @@
+name: Cleanup Old & Stuck Workflow Runs
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep_last:
+        description: 'Nombre de runs terminés récents à conserver par workflow'
+        required: false
+        default: '5'
+        type: string
+  schedule:
+    - cron: '0 3 * * *'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup-runs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cancel stuck queued/in_progress runs and delete old completed runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          KEEP_LAST: ${{ inputs.keep_last || '5' }}
+        run: |
+          set -euo pipefail
+
+          echo "=== 1. Annulation des runs bloqués (queued / in_progress / waiting) ==="
+          for status in queued in_progress waiting; do
+            gh api --paginate "repos/$REPO/actions/runs?status=$status&per_page=100" \
+              --jq ".workflow_runs[] | select(.id != $CURRENT_RUN_ID) | .id" | while read -r run_id; do
+                if [ -n "$run_id" ]; then
+                  echo "Annulation du run #$run_id (statut: $status)..."
+                  gh api -X POST "repos/$REPO/actions/runs/$run_id/cancel" || true
+                fi
+              done
+          done
+
+          echo "=== 2. Suppression des anciens runs terminés (conservation des $KEEP_LAST plus récents) ==="
+          gh api --paginate "repos/$REPO/actions/runs?status=completed&per_page=100" \
+            --jq ".workflow_runs | sort_by(.created_at) | reverse | .[$KEEP_LAST:] | .[].id" | while read -r run_id; do
+              if [ -n "$run_id" ]; then
+                echo "Suppression du run terminé #$run_id..."
+                gh api -X DELETE "repos/$REPO/actions/runs/$run_id" || true
+              fi
+            done
+
+          echo "Nettoyage terminé."￼Enter
