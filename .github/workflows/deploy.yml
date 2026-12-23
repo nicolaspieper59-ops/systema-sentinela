@@ -60,7 +60,6 @@ jobs:
             emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" "$GITHUB_WORKSPACE/sofa_build/objs"/*.o
             cp sofa.h sofam.h "$GITHUB_WORKSPACE/sofa_build/"
           )
-         
 
       - name: Compile C++ Astro Engine to WebAssembly
         run: |
@@ -192,4 +191,4 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          npx --yes wrangler@latest pages deploy public_site --project-name=systema-sentinela --branch=maina
+          npx --yes wrangler@latest pages deploy public_site --project-name=systema-sentinela --branch=main
