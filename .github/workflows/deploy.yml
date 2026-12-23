@@ -18,6 +18,8 @@ concurrency:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -46,7 +48,11 @@ jobs:
           test -f src/src/sofam.h
           (
             cd src/src
-            emcc -O3 -c *.c
+            for source in *.c; do
+              if [ "$source" != "t_sofa_c.c" ]; then
+                emcc -O3 -I . -c "$source"
+              fi
+            done
             emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" *.o
             cp sofa.h sofam.h "$GITHUB_WORKSPACE/sofa_build/"
           )
@@ -174,8 +180,63 @@ jobs:
           print(f"Vérification OK : time_scale={almanach.get('time_scale')}, erreur_fit_max={err:.6f} arcsec")
           EOF
 
+      - name: Upload generated site
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-site
+          path: public_site/
+          if-no-files-found: error
+
+  publish-github-pages:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build-and-deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Download generated site
+        uses: actions/download-artifact@v4
+        with:
+          name: public-site
+          path: generated_site
+
+      - name: Publish updated flux and rebuild GitHub Pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -s generated_site/flux_live.json
+          cp generated_site/flux_live.json flux_live.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add flux_live.json
+          if git diff --cached --quiet; then
+            echo "Le flux live n'a pas changé; aucune publication nécessaire."
+            exit 0
+          fi
+          git commit -m "chore(astro): mise à jour automatique du flux live [skip ci]"
+          git push origin HEAD:main
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+
+  deploy-cloudflare:
+    if: github.ref == 'refs/heads/main'
+    needs: build-and-deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download generated site
+        uses: actions/download-artifact@v4
+        with:
+          name: public-site
+          path: public_site
+
       - name: Deploy to Cloudflare Pages
-        if: github.ref == 'refs/heads/main' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

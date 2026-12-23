@@ -32,6 +32,23 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
     const url = new URL(event.request.url);
 
+    if (url.pathname === '/flux_live.json' || url.pathname.endsWith('/flux_live.json')) {
+        const cacheKey = new Request(`${url.origin}${url.pathname}`);
+        event.respondWith(
+            fetch(event.request).then((networkResponse) => {
+                if (!networkResponse.ok) return networkResponse;
+                return caches.open(CACHE_NAME)
+                    .then((cache) => cache.put(cacheKey, networkResponse.clone()))
+                    .then(() => networkResponse);
+            }, async (networkError) => {
+                const cachedResponse = await caches.match(cacheKey);
+                if (cachedResponse) return cachedResponse;
+                throw networkError;
+            })
+        );
+        return;
+    }
+
     // 1. Stratégie network-first pour le HTML et la racine
     if (url.pathname.endsWith('.html') || url.pathname.endsWith('/') || url.pathname === self.registration.scope) {
         event.respondWith(
