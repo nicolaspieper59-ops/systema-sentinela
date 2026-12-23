@@ -1,12 +1,10 @@
-# Makefile pour Systema Sentinela (SOFA + WASM Kernel)
-
 CC = emcc
 CXX = em++
 CFLAGS_C = -O3 -I lib/sofa/src -I src/
 CXXFLAGS = -O3 -Wall -Wextra -std=c++17 -I lib/sofa/src -I src/
 TARGET = ../wasm_astronomie.js
 
-SRCS_C = $(wildcard lib/sofa/src/*.c)
+SRCS_C = $(filter-out %/t_sofa_c.c,$(wildcard lib/sofa/src/*.c))
 OBJS_C = $(SRCS_C:.c=.o)
 SRCS_CPP = src/astro_engine.cpp
 
@@ -17,9 +15,9 @@ EXPORTS = "[\
 '_calculerParametresSiderauxEtSolaires',\
 '_chargerCoefficientsEGM',\
 '_calculerOndulationGeoideEGM',\
-'_calculerOndulationGeoid',\
 '_tailleAstroInputParams',\
 '_tailleAstroResult',\
+'_offsetAstroOutput',\
 '_offsetGumUncertaintyBudget',\
 '_offsetAstroResult',\
 '_malloc',\
