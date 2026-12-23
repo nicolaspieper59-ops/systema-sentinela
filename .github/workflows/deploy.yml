@@ -35,18 +35,18 @@ jobs:
         with:
           version: '3.1.56'
 
-      - name: Download & Build IAU SOFA C Library
+      - name: Build IAU SOFA C Library
         run: |
           set -euo pipefail
           mkdir -p sofa_build
-          cd sofa_build
-          # Remplacer l'URL ci-dessous par l'archive officielle IAU SOFA C actuelle si nécessaire
-          curl -fL --retry 3 --retry-delay 5 "https://www.iausofa.org/2023_1011_C/sofa_c-20231011.tar.gz" -o sofa_c.tar.gz
-          tar -xzf sofa_c.tar.gz
-          SRC_DIR=$(find . -type d -name "src" | head -n 1)
-          test -n "$SRC_DIR"
+
+          if [ ! -d "sofa_src" ]; then
+            echo "Erreur : dossier source SOFA introuvable (sofa_src/)."
+            exit 1
+          fi
+
           (
-            cd "$SRC_DIR"
+            cd sofa_src
             emcc -O3 -c *.c
             emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" *.o
             cp sofa.h sofam.h "$GITHUB_WORKSPACE/sofa_build/"
@@ -182,4 +182,4 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          npx --yes wrangler@latest pages deploy public_site --project-name=systema-sentinela --branch=main
+          npx --yes wrangler@latest pages deploy public_site --project-name=systema-sentinela --branch=maina
