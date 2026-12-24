@@ -1,10 +1,10 @@
 CC = emcc
 CXX = em++
-CFLAGS_C = -O3 -I lib/sofa/src -I src/
-CXXFLAGS = -O3 -Wall -Wextra -std=c++17 -I lib/sofa/src -I src/
+CFLAGS_C = -O3 -I src/src -I src/
+CXXFLAGS = -O3 -Wall -Wextra -std=c++17 -I src/src -I src/
 TARGET = ../wasm_astronomie.js
 
-SRCS_C = $(filter-out %/t_sofa_c.c,$(wildcard lib/sofa/src/*.c))
+SRCS_C = $(filter-out %/t_sofa_c.c,$(wildcard src/src/*.c))
 OBJS_C = $(SRCS_C:.c=.o)
 SRCS_CPP = src/astro_engine.cpp
 
@@ -28,7 +28,7 @@ EXTRA_METHODS = "['ccall','cwrap','HEAPF64','HEAP32','getValue','setValue']"
 
 all: $(TARGET)
 
-lib/sofa/src/%.o: lib/sofa/src/%.c
+src/src/%.o: src/src/%.c
 	$(CC) $(CFLAGS_C) -c $< -o $@
 
 $(TARGET): $(SRCS_CPP) $(OBJS_C)
