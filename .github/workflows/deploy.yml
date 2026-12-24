@@ -38,7 +38,7 @@ jobs:
       - name: Build IAU SOFA C Library
         run: |
           set -euo pipefail
-          mkdir -p sofa_build
+          mkdir -p sofa_build/objs
 
           SOFA_SRC_DIR="src"
           if [ ! -d "$SOFA_SRC_DIR" ] || [ ! -f "$SOFA_SRC_DIR/sofa.h" ] || [ ! -f "$SOFA_SRC_DIR/sofam.h" ]; then
@@ -46,19 +46,18 @@ jobs:
             exit 1
           fi
 
-          rm -rf "$GITHUB_WORKSPACE/sofa_build/objs"
-          mkdir -p "$GITHUB_WORKSPACE/sofa_build/objs"
+          rm -rf "$GITHUB_WORKSPACE/sofa_build/objs"/*
 
-          (
-            cd "$SOFA_SRC_DIR"
-            for cfile in *.c; do
-              if [ "$cfile" = "t_sofa_c.c" ]; then
-                continue
-              fi
-              emcc -O3 -c "$cfile" -o "$GITHUB_WORKSPACE/sofa_build/objs/${cfile%.c}.o"
-            done
-            emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" "$GITHUB_WORKSPACE/sofa_build/objs"/*.o
-            cp sofa.h sofam.h "$GITHUB_WORKSPACE/sofa_build/"
+          for cfile in "$SOFA_SRC_DIR"/*.c; do
+            base=$(basename "$cfile")
+            if [ "$base" = "t_sofa_c.c" ]; then
+              continue
+            fi
+            emcc -O3 -I"$SOFA_SRC_DIR" -c "$cfile" -o "$GITHUB_WORKSPACE/sofa_build/objs/${base%.c}.o"
+          done
+
+          emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" "$GITHUB_WORKSPACE/sofa_build/objs"/*.o
+          cp "$SOFA_SRC_DIR/sofa.h" "$SOFA_SRC_DIR/sofam.h" "$GITHUB_WORKSPACE/sofa_build/"
           )
 
       - name: Compile C++ Astro Engine to WebAssembly
