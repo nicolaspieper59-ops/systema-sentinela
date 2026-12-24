@@ -189,4 +189,30 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
+
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[[:xdigit:]]{32}$ ]]; then
+            echo "CLOUDFLARE_ACCOUNT_ID doit contenir exactement 32 caractères hexadécimaux."
+            exit 1
+          fi
+
+          api_response=$(curl --silent --show-error \
+            --write-out $'\n%{http_code}' \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects?per_page=1000")
+          http_status="${api_response##*$'\n'}"
+          api_body="${api_response%$'\n'*}"
+
+          if [[ "$http_status" != "200" ]] || ! jq -e '.success == true' <<< "$api_body" >/dev/null; then
+            echo "Impossible de lister les projets Cloudflare Pages (HTTP $http_status)." >&2
+            jq -r '.errors[]? | "Cloudflare \(.code): \(.message)"' <<< "$api_body" >&2
+            exit 1
+          fi
+
+          if ! jq -e --arg project "systema-sentinela" '.result | any(.[]; .name == $project)' <<< "$api_body" >/dev/null; then
+            echo "Le projet Pages 'systema-sentinela' est absent du compte Cloudflare configuré." >&2
+            echo "Projets visibles dans ce compte :" >&2
+            jq -r '[.result[].name] | join(", ")' <<< "$api_body" >&2
+            exit 1
+          fi
+
           npx --yes wrangler@latest pages deploy public_site --project-name=systema-sentinela --branch=main
