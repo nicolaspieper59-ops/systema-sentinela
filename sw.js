@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';const CACHE_NAME = 'sentinela-cache-v19.55';
+const CACHE_NAME = 'sentinela-cache-v19.56';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',

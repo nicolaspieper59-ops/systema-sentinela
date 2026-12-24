@@ -1,1 +1,10 @@
- 
+{
+  "name": "Systema Sentinela",
+  "short_name": "Sentinela",
+  "description": "Visualisation et calculs astronomiques en temps réel.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#050816",
+  "theme_color": "#050816"
+}
