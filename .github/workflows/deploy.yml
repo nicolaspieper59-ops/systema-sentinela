@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           mkdir -p sofa_build/objs
 
-          SOFA_SRC_DIR="src"
+          SOFA_SRC_DIR="src/src"
           if [ ! -d "$SOFA_SRC_DIR" ] || [ ! -f "$SOFA_SRC_DIR/sofa.h" ] || [ ! -f "$SOFA_SRC_DIR/sofam.h" ]; then
             echo "Erreur : sources SOFA introuvables dans $SOFA_SRC_DIR/."
             exit 1
@@ -58,7 +58,6 @@ jobs:
 
           emar rcs "$GITHUB_WORKSPACE/sofa_build/libsofa.a" "$GITHUB_WORKSPACE/sofa_build/objs"/*.o
           cp "$SOFA_SRC_DIR/sofa.h" "$SOFA_SRC_DIR/sofam.h" "$GITHUB_WORKSPACE/sofa_build/"
-          )
 
       - name: Compile C++ Astro Engine to WebAssembly
         run: |
