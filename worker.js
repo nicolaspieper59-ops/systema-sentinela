@@ -455,6 +455,39 @@ function determinerCodeVisibilite(elAppDeg, cloudCoverPct) {
 
 function traiterCalculsWasmStricts(rawParams) {
     if (!jplMatrixData || !jplMatrixData.DATA) return;
+    
+if (segInfo.horsBornes) {
+    alerteHorsBornes = true;
+    resultatsAstres[nomLower] = {
+        azim: null,
+        azimuth: null,
+        elevationGeometrique: null,
+        elevationApparente: null,
+        raDeg: null,
+        decDeg: null,
+        distanceAu: null,
+        helioAu: helioAu,
+        leverUT: null,
+        coucherUT: null,
+        crepusculeUT: null,
+        dureeVisibiliteHeures: null,
+        airMass: null,
+        irradiance: null,
+        magnitudeApparente: null,
+        angularDiamArcsec: null,
+        illuminatedFraction: null,
+        moonPhasePct: null,
+        astreAgeDays: null,
+        radialVelocityKmS: null,
+        ghaDeg: null,
+        jde: null,
+        deltaT: deltaTSeconds,
+        gumBudget: null,
+        horsBornesEphem: true,
+        visibiliteCode: 0
+    };
+    return;
+}
 
     const { timestampUtc, coords, meteo } = validerEntreesCalcul(rawParams);
     const timestampSec = timestampUtc / 1000.0;
