@@ -101,7 +101,8 @@ jobs:
             exit 1
           fi
           echo "Génération éphémérides depuis : $PY_SRC"
-          python "$PY_SRC"
+          rm -f flux_live.json public_site/flux_live.json
+          python "$PY_SRC" --out flux_live.json
           test -s flux_live.json
           cp flux_live.json public_site/flux_live.json
 
