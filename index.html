@@ -6,7 +6,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SYSTEMA SENTINELA v19.79 — KERNEL RIGOROUS REPOSITORY</title>
+    <title>SYSTEMA SENTINELA v19.83 — KERNEL RIGOROUS REPOSITORY</title>
 
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#f0f2f5">
@@ -840,6 +840,7 @@
     let modeCompactTableau = false;
     let modeOptiqueJumelles = false;
     let horsBornesEphemCourant = false;
+    let alerteHorsBornesLoguee = false;
     let budgetGumGlobalCourant = null;
 
     let baseTempsAtomiqueMs = null;
@@ -1971,6 +1972,12 @@
                     ? `${dateDebut} au ${dateFin} (HORS BORNES)`
                     : `${dateDebut} au ${dateFin}`;
             }
+            if (horsBornesEphemCourant && !alerteHorsBornesLoguee) {
+                alerteHorsBornesLoguee = true;
+                ecrireLog("[ÉPHÉMÉRIDES] Époque hors fenêtre des segments flux_live.json : données hors bornes.");
+            } else if (!horsBornesEphemCourant) {
+                alerteHorsBornesLoguee = false;
+            }
         }
     }
 
@@ -2072,9 +2079,13 @@
             document.getElementById('val-gast').innerText = '--';
         }
 
+        const sunEntry = derniersResultatsAstres && (derniersResultatsAstres.soleil || derniersResultatsAstres.sun);
+        const elRefGum = (sunEntry && estNombreFiniStrict(sunEntry.elevationApparente))
+            ? sunEntry.elevationApparente
+            : 45;
         const ucWorker = (budgetGumGlobalCourant && estNombreFiniStrict(budgetGumGlobalCourant.combinedUncertaintyArcsec))
             ? budgetGumGlobalCourant.combinedUncertaintyArcsec
-            : calculerBudgetIncertitudeGUM(45, stationActive.modePrecision, meteoActive.certLevel);
+            : calculerBudgetIncertitudeGUM(elRefGum, stationActive.modePrecision, meteoActive.certLevel);
         document.getElementById('val-ephem-rms').innerText = estNombreFiniStrict(ucWorker) ? `±${ucWorker.toFixed(4)}″` : '--';
 
         const timestampUtc = obtenirTimestampUTCExact();
@@ -3103,7 +3114,7 @@
 
         const cloudGeo = new THREE.SphereGeometry(earthRadius3D * 1.01, segmentsGlobe, segmentsGlobe);
         const cloudMat = new THREE.MeshStandardMaterial({
-            map: textureLoader.load('https://threejs.org/examples/textures/planets/earth_clouds_1024.png'),
+            map: navigator.onLine ? textureLoader.load('https://threejs.org/examples/textures/planets/earth_clouds_1024.png') : null,
             transparent: true, opacity: 0.30, blending: THREE.AdditiveBlending, depthWrite: false
         });
         cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
@@ -3353,7 +3364,7 @@
         const root = document.getElementById('html-root');
         root.classList.remove('night-vision-mode');
         root.classList.toggle('day-mode', modeJourActif);
-        document.querySelector('meta[name="theme-color"]').setAttribute('content', modeJourActif ? '#f0f2f5' : '#02040a');
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', modeJourActif ? '#f0f2f5' : '#02040a');
         dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
         dessinerBarographeSparkline();
     }
@@ -3365,12 +3376,12 @@
             root.classList.add('night-vision-mode');
             root.classList.remove('day-mode');
             modeJourActif = false;
-            document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0a0000');
+            document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#0a0000');
         } else {
             root.classList.remove('night-vision-mode');
             root.classList.add('day-mode');
             modeJourActif = true;
-            document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f0f2f5');
+            document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#f0f2f5');
         }
         ecrireLog(`[UI] Mode Vision Nocturne Rouge : ${visionNocturneActive ? 'ACTIVÉ' : 'DÉSACTIVÉ'}`);
         dessinerPlanetariumScientifique(derniersResultatsAstres, capVraiActuel);
@@ -3534,4 +3545,3 @@
 </script>
 </body>
 </html>
-```[cite: 15, 17]
