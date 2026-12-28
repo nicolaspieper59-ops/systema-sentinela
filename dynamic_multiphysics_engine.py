@@ -75,6 +75,10 @@ def extraire_donnees_iers_finals(chemin_finals="finals2000A.all"):
         "ut1_utc_sec": 0.0,
     }
     if not chemin_finals or not os.path.exists(chemin_finals):
+        print(
+            f"[AVERTISSEMENT] Fichier IERS absent ({chemin_finals}) : repli sur defaut_statique (0.0).",
+            file=sys.stderr,
+        )
         return eop
 
     try:
@@ -128,6 +132,7 @@ def evaluer_segment_tchebychev(seg, t_sec_array):
         np.polynomial.chebyshev.chebval(u, seg["cvz"]),
     ])
     return pos_km, vel_kms
+
 
 def fitter_valeurs_sur_noeuds_tchebychev(u_nodes, valeurs_1d, deg=DEGRE_TCHEBYCHEV):
     coeffs = np.polynomial.chebyshev.chebfit(u_nodes, valeurs_1d, deg)
@@ -202,6 +207,7 @@ def generer_segments_corps(nom_corps, eph, earth, ts, t_start_tt_unix, t_end_tt_
 
     return segments, max_err_pos_arcsec, max_err_vel_kms, max_err_dist_km
 
+
 def executer_generation(
     bsp_path="de440s.bsp",
     output_json="flux_live.json",
@@ -266,6 +272,11 @@ def executer_generation(
             f"[ALERTE] Seuil Tchebychev dépassé (cible <= {SEUIL_FIT_ARCSEC}\" et "
             f"<= {SEUIL_FIT_VEL_KMS:.1e} km/s).",
             file=sys.stderr,
+        )
+        raise RuntimeError(
+            f"Seuil Tchebychev dépassé : pire_pos={pire_pos_arcsec:.5f}\" "
+            f"(<= {SEUIL_FIT_ARCSEC}\"), pire_vel={pire_vel_kms:.2e} km/s "
+            f"(<= {SEUIL_FIT_VEL_KMS:.1e} km/s)."
         )
 
 
