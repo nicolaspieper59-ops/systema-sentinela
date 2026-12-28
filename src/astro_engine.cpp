@@ -416,7 +416,14 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     result->astreTrueTimeHours = -1.0;
     result->astreEqTempsMin = NAN;
 
-    if (!std::isfinite(params->xICRF_km) || !std::isfinite(params->yICRF_km) || !std::isfinite(params->zICRF_km)) {
+    if (
+        !std::isfinite(params->xICRF_km) ||
+        !std::isfinite(params->yICRF_km) ||
+        !std::isfinite(params->zICRF_km) ||
+        !std::isfinite(params->latDeg) ||
+        !std::isfinite(params->lonDeg) ||
+        !std::isfinite(params->timestampSec)
+    ) {
         result->visibiliteCode = 0;
         return;
     }
@@ -428,15 +435,15 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     }
 
     double distAU = distKm / UA_EN_KM;
-    double pnat[3] = { params->xICRF_km / UA_EN_KM, params->yICRF_km / UA_EN_KM, params->zICRF_km / UA_EN_KM };
+    const double pnat[3] = { params->xICRF_km / UA_EN_KM, params->yICRF_km / UA_EN_KM, params->zICRF_km / UA_EN_KM };
     double pld[3] = { pnat[0], pnat[1], pnat[2] };
 
     const double sunDistKm = std::hypot(params->sunX_km, std::hypot(params->sunY_km, params->sunZ_km));
     if (params->corpsType != 1 && sunDistKm > 1e3) {
         double pDir[3], sDir[3], eVec[3];
         iauPn(pnat, &distAU, pDir);
-        double sunDistAU = sunDistKm / UA_EN_KM;
-        double sVec[3] = { params->sunX_km / UA_EN_KM, params->sunY_km / UA_EN_KM, params->sunZ_km / UA_EN_KM };
+        const double sunDistAU = sunDistKm / UA_EN_KM;
+        const double sVec[3] = { params->sunX_km / UA_EN_KM, params->sunY_km / UA_EN_KM, params->sunZ_km / UA_EN_KM };
         iauPn(sVec, &sunDistAU, sDir);
         eVec[0] = -sDir[0];
         eVec[1] = -sDir[1];
@@ -469,11 +476,11 @@ void calculerDepuisECEFStructure(const AstroInputParams* params, AstroResult* re
     double rpom[3][3];
     iauPom00(xpRad, ypRad, spRad, rpom);
 
-    double obsItrsAu[3] = { xObsKm / UA_EN_KM, yObsKm / UA_EN_KM, zObsKm / UA_EN_KM };
+    const double obsItrsAu[3] = { xObsKm / UA_EN_KM, yObsKm / UA_EN_KM, zObsKm / UA_EN_KM };
     double obsPomAu[3];
     iauTrxp(rpom, obsItrsAu, obsPomAu);
 
-    double pTopo[3] = {
+    const double pTopo[3] = {
         pld[0] - obsPomAu[0],
         pld[1] - obsPomAu[1],
         pld[2] - obsPomAu[2]
