@@ -1,7 +1,7 @@
 /**
- * SYSTEMA SENTINELA — WEB WORKER KERNEL (v19.83 - Vecteurs géocentriques alignés + lecture AstroResult complète)
+ * WORKER ASTRONOMIQUE - KERNEL TEMPS REEL
+ * Utilise le moteur compilé WebAssembly (astro_engine.cpp + SOFA) + Tchebychev JS.
  */
-
 let jplMatrixData = null;
 let wmmTableauCoeffs = null;
 let egmTableauCoeffs = null;
@@ -31,11 +31,22 @@ var Module = {
         if (typeof Module._creerContextePersistant === 'function') {
             wasmContextPtr = Module._creerContextePersistant();
         }
-        self.postMessage({ type: 'WORKER_READY' });
+        self.postMessage({
+            type: 'WORKER_READY',
+            hasContext: Boolean(wasmContextPtr)
+        });
     }
 };
 
 importScripts('./wasm_astronomie.js');
+
+function normaliserNomCorps(nom) {
+    return String(nom)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+}
 
 self.onmessage = function (e) {
     try {
@@ -43,12 +54,12 @@ self.onmessage = function (e) {
         if (!data || typeof data !== 'object') return;
 
         switch (data.type) {
-            case 'UPDATE_JPL_MATRIX':
+            case 'UPDATE_JPL_MATRIX': {
                 if (!data.matrix || !data.matrix.DATA || typeof data.matrix.DATA !== 'object') {
                     throw new Error("Matrice JPL invalide : propriété DATA manquante.");
                 }
                 jplMatrixData = data.matrix;
-                if (data.matrix.ALMANACH && data.matrix.ALMANACH.iers_eop) {
+                if (data.matrix.ALMANACH && data.matrix.ALMANACH.iers_eop && typeof data.matrix.ALMANACH.iers_eop === 'object') {
                     const eop = data.matrix.ALMANACH.iers_eop;
                     iersEopCourant = {
                         xp_arcsec: estNombreFini(eop.xp_arcsec) ? eop.xp_arcsec : iersEopCourant.xp_arcsec,
@@ -58,8 +69,9 @@ self.onmessage = function (e) {
                 }
                 self.postMessage({ type: 'JPL_MATRIX_UPDATED' });
                 break;
+            }
 
-            case 'UPDATE_IERS_EOP':
+            case 'UPDATE_IERS_EOP': {
                 if (data.eop && typeof data.eop === 'object') {
                     iersEopCourant = {
                         xp_arcsec: estNombreFini(data.eop.xp_arcsec) ? data.eop.xp_arcsec : iersEopCourant.xp_arcsec,
@@ -67,35 +79,62 @@ self.onmessage = function (e) {
                         ut1_utc_sec: estNombreFini(data.eop.ut1_utc_sec) ? data.eop.ut1_utc_sec : iersEopCourant.ut1_utc_sec
                     };
                 }
+                self.postMessage({ type: 'IERS_EOP_UPDATED', eop: { ...iersEopCourant } });
                 break;
+            }
 
-            case 'LOAD_WMM_COF_TEXT':
+            case 'LOAD_WMM_COF_TEXT': {
                 if (typeof data.text !== 'string' || !data.text.trim()) {
                     throw new Error("Contenu WMM .COF vide ou invalide.");
                 }
                 wmmTableauCoeffs = analyserTexteWMMStricte(data.text);
                 wmmPret = wmmTableauCoeffs.length > 0;
-                self.postMessage({ type: 'WMM_LOADED', status: wmmPret ? 'success' : 'empty' });
+                self.postMessage({
+                    type: 'WMM_LOADED',
+                    status: wmmPret ? 'success' : 'empty',
+                    count: wmmTableauCoeffs.length
+                });
                 break;
+            }
 
-            case 'LOAD_EGM_GFC_TEXT':
+            case 'LOAD_EGM_GFC_TEXT': {
                 if (typeof data.text !== 'string' || !data.text.trim()) {
                     throw new Error("Contenu EGM .GFC vide ou invalide.");
                 }
                 egmTableauCoeffs = analyserTexteEGM2008Stricte(data.text);
-                if (typeof Module._chargerCoefficientsEGM === 'function' && egmTableauCoeffs) {
+                const egmCharge = egmTableauCoeffs.nArr.length > 0;
+                let injectedInWasm = false;
+                if (egmCharge && typeof Module._chargerCoefficientsEGM === 'function') {
                     injecterCoefficientsEGMWasm(egmTableauCoeffs);
+                    injectedInWasm = true;
                 }
-                self.postMessage({ type: 'EGM_LOADED', status: 'success' });
+                self.postMessage({
+                    type: 'EGM_LOADED',
+                    status: egmCharge ? 'success' : 'empty',
+                    count: egmTableauCoeffs.nArr.length,
+                    injectedInWasm
+                });
                 break;
+            }
 
-            case 'COMPUTE':
-                if (!wasmPret || !wasmContextPtr) return;
+            case 'COMPUTE': {
+                if (!wasmPret || !wasmContextPtr) {
+                    self.postMessage({
+                        type: 'WORKER_NOT_READY',
+                        wasmPret,
+                        hasContext: Boolean(wasmContextPtr)
+                    });
+                    return;
+                }
                 traiterCalculsWasmStricts(data);
                 break;
+            }
         }
     } catch (erreur) {
-        self.postMessage({ type: 'FATAL_ERROR', message: erreur && erreur.message ? erreur.message : String(erreur) });
+        self.postMessage({
+            type: 'FATAL_ERROR',
+            message: erreur && erreur.message ? erreur.message : String(erreur)
+        });
     }
 };
 
@@ -104,23 +143,57 @@ function estNombreFini(val) {
 }
 
 function lireDoubleFini(f64, baseDoubleIdx, offsetIdx, fallback = NaN) {
-    const val = f64[baseDoubleIdx + offsetIdx];
+    if (!f64 || !estNombreFini(baseDoubleIdx) || !estNombreFini(offsetIdx)) return fallback;
+    const idx = baseDoubleIdx + offsetIdx;
+    if (idx < 0 || idx >= f64.length) return fallback;
+    const val = f64[idx];
     return estNombreFini(val) ? val : fallback;
 }
 
-function lireDoubleOuNull(f64, outDoubleIdx, champDoubleIdx, champId = -1) {
-    if (champId >= 0 && typeof Module._offsetAstroResult === 'function') {
-        const relByte = Number(Module._offsetAstroResult(champId));
-        if (estNombreFini(relByte) && relByte >= 0) {
-            const valByte = f64[((outDoubleIdx << 3) + relByte) >> 3];
-            return estNombreFini(valByte) ? valByte : null;
-        }
+function lireDoubleOuNull(f64, outDoubleIdx, champDoubleIdx) {
+    if (!f64 || !estNombreFini(outDoubleIdx) || !estNombreFini(champDoubleIdx) || champDoubleIdx < 0) {
+        return null;
     }
-    const val = f64[outDoubleIdx + champDoubleIdx];
+    const idx = outDoubleIdx + champDoubleIdx;
+    if (idx < 0 || idx >= f64.length) return null;
+    const val = f64[idx];
     return estNombreFini(val) ? val : null;
 }
 
-// Dans lireOffsetsStructureWasm() de worker (12)_2.js
+function lireInt32OuNull(i32, byteOffset) {
+    if (!i32 || !estNombreFini(byteOffset) || byteOffset < 0 || (byteOffset % 4) !== 0) {
+        return null;
+    }
+    const idx = byteOffset >> 2;
+    if (idx < 0 || idx >= i32.length) return null;
+    const val = i32[idx];
+    return Number.isInteger(val) ? val : null;
+}
+
+function ecrireDoubleOffset(f64, baseOffset, byteOffset, val) {
+    if (!f64 || !estNombreFini(baseOffset) || !estNombreFini(byteOffset)) return;
+    if ((byteOffset % 8) !== 0) {
+        throw new Error(`Offset double non aligné sur 8 octets : ${byteOffset}`);
+    }
+    const idx = (baseOffset + byteOffset) >> 3;
+    if (idx < 0 || idx >= f64.length) {
+        throw new Error(`Écriture hors bornes HEAPF64 à l'index ${idx}`);
+    }
+    f64[idx] = estNombreFini(val) ? val : NaN;
+}
+
+function ecrireInt32Offset(i32, baseOffset, byteOffset, val) {
+    if (!i32 || !estNombreFini(baseOffset) || !estNombreFini(byteOffset)) return;
+    if ((byteOffset % 4) !== 0) {
+        throw new Error(`Offset int32 non aligné sur 4 octets : ${byteOffset}`);
+    }
+    const idx = (baseOffset + byteOffset) >> 2;
+    if (idx < 0 || idx >= i32.length) {
+        throw new Error(`Écriture hors bornes HEAP32 à l'index ${idx}`);
+    }
+    i32[idx] = estNombreFini(val) ? Math.trunc(val) : 0;
+}
+
 function lireOffsetsStructureWasm() {
     const tailleInput = (typeof Module._tailleAstroInputParams === 'function')
         ? Number(Module._tailleAstroInputParams())
@@ -138,15 +211,15 @@ function lireOffsetsStructureWasm() {
         offsetInput: 0,
         offsetOutput: estNombreFini(offsetOutput) && offsetOutput >= 0 ? offsetOutput : 288,
         offsetBudget: estNombreFini(offsetBudget) && offsetBudget >= 0 ? offsetBudget : 608,
-        tailleInput,
-        tailleResult
+        tailleInput: estNombreFini(tailleInput) && tailleInput > 0 ? tailleInput : 288,
+        tailleResult: estNombreFini(tailleResult) && tailleResult > 0 ? tailleResult : 240
     };
 }
 
 function analyserTexteWMMStricte(texte) {
-    const lignes = texte.split('\n');
+    const lignes = texte.split(/\r?\n/);
     const coeffs = [];
-    for (let ligne of lignes) {
+    for (const ligne of lignes) {
         const lineTrim = ligne.trim();
         if (!lineTrim || lineTrim.startsWith('99999999') || lineTrim.startsWith('WMM')) continue;
         const elements = lineTrim.split(/\s+/);
@@ -157,7 +230,11 @@ function analyserTexteWMMStricte(texte) {
             const hnm = parseFloat(elements[3]);
             const dgnm = parseFloat(elements[4]);
             const dhnm = parseFloat(elements[5]);
-            if (!isNaN(n) && !isNaN(m) && n <= 12 && estNombreFini(gnm) && estNombreFini(hnm) && estNombreFini(dgnm) && estNombreFini(dhnm)) {
+            if (
+                Number.isInteger(n) && Number.isInteger(m) &&
+                n >= 1 && n <= 12 && m >= 0 && m <= n &&
+                estNombreFini(gnm) && estNombreFini(hnm) && estNombreFini(dgnm) && estNombreFini(dhnm)
+            ) {
                 coeffs.push({ n, m, gnm, hnm, dgnm, dhnm });
             }
         }
@@ -317,9 +394,9 @@ function calculerWMM2025Complet(latDeg, lonDeg, altMeters, timestampMs, coeffs) 
 }
 
 function analyserTexteEGM2008Stricte(texte) {
-    const lignes = texte.split('\n');
+    const lignes = texte.split(/\r?\n/);
     const nArr = [], mArr = [], cArr = [], sArr = [];
-    for (let ligne of lignes) {
+    for (const ligne of lignes) {
         const lineTrim = ligne.trim();
         if (!lineTrim || lineTrim.startsWith('#')) continue;
         const elements = lineTrim.split(/\s+/);
@@ -328,7 +405,11 @@ function analyserTexteEGM2008Stricte(texte) {
             const m = parseInt(elements[2], 10);
             const c = parseFloat(elements[3]);
             const s = parseFloat(elements[4]);
-            if (!isNaN(n) && !isNaN(m) && n <= 180 && estNombreFini(c) && estNombreFini(s)) {
+            if (
+                Number.isInteger(n) && Number.isInteger(m) &&
+                n >= 0 && n <= 180 && m >= 0 && m <= n &&
+                estNombreFini(c) && estNombreFini(s)
+            ) {
                 nArr.push(n);
                 mArr.push(m);
                 cArr.push(c);
@@ -390,9 +471,17 @@ function validerEntreesCalcul(params) {
 
 function obtenirCorpsAlias(dataBodies, nomsPossibles) {
     if (!dataBodies || typeof dataBodies !== 'object') return null;
+    const indexNormalise = new Map();
+    for (const key of Object.keys(dataBodies)) {
+        indexNormalise.set(normaliserNomCorps(key), dataBodies[key]);
+    }
     for (const nom of nomsPossibles) {
         if (Array.isArray(dataBodies[nom]) && dataBodies[nom].length > 0) {
             return dataBodies[nom];
+        }
+        const cand = indexNormalise.get(normaliserNomCorps(nom));
+        if (Array.isArray(cand) && cand.length > 0) {
+            return cand;
         }
     }
     return null;
@@ -407,7 +496,7 @@ function trouverSegmentTchebychev(segments, tSec) {
         s.t_end > s.t_start && tSec >= s.t_start && tSec <= s.t_end
     );
     if (exact) return { segment: exact, horsBornes: false };
-    const trie = segments
+    const trie = [...segments]
         .filter(s => s && estNombreFini(s.t_start) && estNombreFini(s.t_end))
         .sort((a, b) => a.t_start - b.t_start);
     if (trie.length === 0) return { segment: null, horsBornes: true };
@@ -416,19 +505,26 @@ function trouverSegmentTchebychev(segments, tSec) {
 }
 
 function evaluerChebyshevJS(c, x) {
-    if (!Array.isArray(c) || c.length === 0) return 0.0;
+    if (!Array.isArray(c) || c.length === 0) return NaN;
     let b0 = 0.0, b1 = 0.0, b2 = 0.0;
     const twoX = 2.0 * x;
     for (let i = c.length - 1; i >= 1; i--) {
+        if (!estNombreFini(c[i])) return NaN;
         b2 = b1;
         b1 = b0;
-        b0 = twoX * b1 - b2 + (estNombreFini(c[i]) ? c[i] : 0.0);
+        b0 = twoX * b1 - b2 + c[i];
     }
-    const c0 = estNombreFini(c[0]) ? c[0] : 0.0;
-    return c0 + x * b0 - b1;
+    if (!estNombreFini(c[0])) return NaN;
+    return c[0] + x * b0 - b1;
 }
 
 function evaluerSegmentJS(seg, tSec) {
+    if (!seg || !estNombreFini(seg.t_start) || !estNombreFini(seg.t_end) || !estNombreFini(tSec)) {
+        return [NaN, NaN, NaN, NaN, NaN, NaN];
+    }
+    if (tSec < seg.t_start || tSec > seg.t_end) {
+        return [NaN, NaN, NaN, NaN, NaN, NaN];
+    }
     const denom = seg.t_end - seg.t_start;
     if (!estNombreFini(denom) || Math.abs(denom) < 1e-9) {
         return [NaN, NaN, NaN, NaN, NaN, NaN];
@@ -454,46 +550,18 @@ function determinerCodeVisibilite(elAppDeg, cloudCoverPct) {
 }
 
 function traiterCalculsWasmStricts(rawParams) {
-    if (!jplMatrixData || !jplMatrixData.DATA) return;
-    
-if (segInfo.horsBornes) {
-    alerteHorsBornes = true;
-    resultatsAstres[nomLower] = {
-        azim: null,
-        azimuth: null,
-        elevationGeometrique: null,
-        elevationApparente: null,
-        raDeg: null,
-        decDeg: null,
-        distanceAu: null,
-        helioAu: helioAu,
-        leverUT: null,
-        coucherUT: null,
-        crepusculeUT: null,
-        dureeVisibiliteHeures: null,
-        airMass: null,
-        irradiance: null,
-        magnitudeApparente: null,
-        angularDiamArcsec: null,
-        illuminatedFraction: null,
-        moonPhasePct: null,
-        astreAgeDays: null,
-        radialVelocityKmS: null,
-        ghaDeg: null,
-        jde: null,
-        deltaT: deltaTSeconds,
-        gumBudget: null,
-        horsBornesEphem: true,
-        visibiliteCode: 0
-    };
-    return;
-}
+    if (!jplMatrixData || !jplMatrixData.DATA) {
+        throw new Error("Matrice JPL absente : impossible d'exécuter COMPUTE.");
+    }
 
     const { timestampUtc, coords, meteo } = validerEntreesCalcul(rawParams);
     const timestampSec = timestampUtc / 1000.0;
 
     const ut1UtcSec = estNombreFini(iersEopCourant.ut1_utc_sec) ? iersEopCourant.ut1_utc_sec : 0.0;
-    const deltaTSeconds = calculerDeltaTSecondes(timestampSec, estNombreFini(iersEopCourant.ut1_utc_sec) ? iersEopCourant.ut1_utc_sec : null);
+    const deltaTSeconds = calculerDeltaTSecondes(
+        timestampSec,
+        estNombreFini(iersEopCourant.ut1_utc_sec) ? iersEopCourant.ut1_utc_sec : null
+    );
     const xpArcsec = estNombreFini(iersEopCourant.xp_arcsec) ? iersEopCourant.xp_arcsec : 0.0;
     const ypArcsec = estNombreFini(iersEopCourant.yp_arcsec) ? iersEopCourant.yp_arcsec : 0.0;
 
@@ -504,10 +572,11 @@ if (segInfo.horsBornes) {
     let gastDeg, obliquiteDeg, sunTrueLong, eqTempsMin;
     try {
         Module._calculerParametresSiderauxEtSolaires(tUt1Sec, coords.lon, deltaTSeconds, metricsPtr);
-        eqTempsMin = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 0, NaN);
-        obliquiteDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 1, NaN);
-        sunTrueLong = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 2, NaN);
-        gastDeg = lireDoubleFini(Module.HEAPF64, metricsPtr >> 3, 3, NaN);
+        const metricsBaseDoubleIdx = metricsPtr >> 3;
+        eqTempsMin = lireDoubleFini(Module.HEAPF64, metricsBaseDoubleIdx, 0, NaN);
+        obliquiteDeg = lireDoubleFini(Module.HEAPF64, metricsBaseDoubleIdx, 1, NaN);
+        sunTrueLong = lireDoubleFini(Module.HEAPF64, metricsBaseDoubleIdx, 2, NaN);
+        gastDeg = lireDoubleFini(Module.HEAPF64, metricsBaseDoubleIdx, 3, NaN);
     } finally {
         Module._free(metricsPtr);
     }
@@ -529,39 +598,93 @@ if (segInfo.horsBornes) {
     const soleilRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["SOLEIL", "SUN", "soleil", "sun"]), tEphemerideSec);
     const luneRes = trouverSegmentTchebychev(obtenirCorpsAlias(dataBodies, ["LUNE", "MOON", "lune", "moon"]), tEphemerideSec);
 
-    const soleilPv = soleilRes.segment ? evaluerSegmentJS(soleilRes.segment, tEphemerideSec) : [NaN, NaN, NaN, 0, 0, 0];
-    const lunePv = luneRes.segment ? evaluerSegmentJS(luneRes.segment, tEphemerideSec) : [NaN, NaN, NaN, NaN, NaN, NaN];
+    const soleilPv = (!soleilRes.horsBornes && soleilRes.segment)
+        ? evaluerSegmentJS(soleilRes.segment, tEphemerideSec)
+        : [NaN, NaN, NaN, NaN, NaN, NaN];
+    const lunePv = (!luneRes.horsBornes && luneRes.segment)
+        ? evaluerSegmentJS(luneRes.segment, tEphemerideSec)
+        : [NaN, NaN, NaN, NaN, NaN, NaN];
 
-    const sunGeoX = estNombreFini(soleilPv[0]) ? soleilPv[0] : 0.0;
-    const sunGeoY = estNombreFini(soleilPv[1]) ? soleilPv[1] : 0.0;
-    const sunGeoZ = estNombreFini(soleilPv[2]) ? soleilPv[2] : 0.0;
-    const dSunEarthAu = Math.hypot(sunGeoX, sunGeoY, sunGeoZ) / UA_EN_KM;
+    const sunGeoX = estNombreFini(soleilPv[0]) ? soleilPv[0] : NaN;
+    const sunGeoY = estNombreFini(soleilPv[1]) ? soleilPv[1] : NaN;
+    const sunGeoZ = estNombreFini(soleilPv[2]) ? soleilPv[2] : NaN;
+    const dSunEarthAu = (estNombreFini(sunGeoX) && estNombreFini(sunGeoY) && estNombreFini(sunGeoZ))
+        ? Math.hypot(sunGeoX, sunGeoY, sunGeoZ) / UA_EN_KM
+        : null;
 
     const moonGeoX = estNombreFini(lunePv[0]) ? lunePv[0] : NaN;
     const moonGeoY = estNombreFini(lunePv[1]) ? lunePv[1] : NaN;
     const moonGeoZ = estNombreFini(lunePv[2]) ? lunePv[2] : NaN;
 
     const resultatsAstres = {};
-    let alerteHorsBornes = Boolean(soleilRes.horsBornes);
+    const corpsHorsBornes = [];
+    let alerteHorsBornes = Boolean(soleilRes.horsBornes) || Boolean(luneRes.horsBornes);
 
     const { offsetOutput, offsetBudget } = lireOffsetsStructureWasm();
     const baseOffset = wasmContextPtr;
     const f64 = Module.HEAPF64;
     const i32 = Module.HEAP32;
-    const baseDoubleIdx = baseOffset >> 3;
 
     let budgetGumGlobal = null;
 
     Object.keys(dataBodies).forEach((nom) => {
-        const nomLower = String(nom).toLowerCase();
+        const nomLower = normaliserNomCorps(nom);
         if (nomLower === 'terre' || nomLower === 'earth') return;
 
         const segInfo = trouverSegmentTchebychev(dataBodies[nom], tEphemerideSec);
-        if (!segInfo.segment) return;
-        if (segInfo.horsBornes) alerteHorsBornes = true;
+        if (!segInfo.segment) {
+            alerteHorsBornes = true;
+            corpsHorsBornes.push(nomLower);
+            return;
+        }
 
-        const pv = evaluerSegmentJS(segInfo.segment, tEphemerideSec);
-        if (!estNombreFini(pv[0]) || !estNombreFini(pv[1]) || !estNombreFini(pv[2])) return;
+        const pv = !segInfo.horsBornes
+            ? evaluerSegmentJS(segInfo.segment, tEphemerideSec)
+            : [NaN, NaN, NaN, NaN, NaN, NaN];
+
+        if (segInfo.horsBornes || !estNombreFini(pv[0]) || !estNombreFini(pv[1]) || !estNombreFini(pv[2])) {
+            alerteHorsBornes = true;
+            corpsHorsBornes.push(nomLower);
+            resultatsAstres[nomLower] = {
+                azim: null,
+                azimuth: null,
+                elevationGeometrique: null,
+                elevationApparente: null,
+                raDeg: null,
+                decDeg: null,
+                distanceAu: null,
+                helioAu: null,
+                leverUT: null,
+                coucherUT: null,
+                crepusculeUT: null,
+                dureeVisibiliteHeures: null,
+                airMass: null,
+                irradiance: null,
+                magnitudeApparente: null,
+                shadowLength: null,
+                angularDiamArcsec: null,
+                skyGlowMagArcsec2: null,
+                surfaceBrightness: null,
+                occultationCode: null,
+                occultationPct: null,
+                illuminatedFraction: null,
+                moonPhasePct: null,
+                astreAgeDays: null,
+                astreMeanTimeDisplay: null,
+                astreTrueTimeDisplay: null,
+                astreEqTempsMin: null,
+                astreEccentricity: null,
+                astreObliquity: null,
+                radialVelocityKmS: null,
+                ghaDeg: null,
+                jde: null,
+                deltaT: deltaTSeconds,
+                gumBudget: null,
+                horsBornesEphem: true,
+                visibiliteCode: 0
+            };
+            return;
+        }
 
         const xICRF = pv[0];
         const yICRF = pv[1];
@@ -571,7 +694,7 @@ if (segInfo.horsBornes) {
         const vz = estNombreFini(pv[5]) ? pv[5] : 0.0;
 
         let helioAu = null;
-        let dSunAstroAu = 0.0;
+        let dSunAstroAu = NaN;
         if (estNombreFini(soleilPv[0]) && estNombreFini(soleilPv[1]) && estNombreFini(soleilPv[2])) {
             helioAu = [
                 (pv[0] - soleilPv[0]) / UA_EN_KM,
@@ -589,67 +712,70 @@ if (segInfo.horsBornes) {
             ? segInfo.segment.rayon_km
             : (RAYONS_CORPS_KM[nomLower] || 0.0);
 
-        f64[baseDoubleIdx + 0] = xICRF;
-        f64[baseDoubleIdx + 1] = yICRF;
-        f64[baseDoubleIdx + 2] = zICRF;
-        f64[baseDoubleIdx + 3] = vx;
-        f64[baseDoubleIdx + 4] = vy;
-        f64[baseDoubleIdx + 5] = vz;
-        f64[baseDoubleIdx + 6] = 0.0;
-        f64[baseDoubleIdx + 7] = 0.0;
-        f64[baseDoubleIdx + 8] = 0.0;
-        f64[baseDoubleIdx + 9] = coords.lat;
-        f64[baseDoubleIdx + 10] = coords.lon;
-        f64[baseDoubleIdx + 11] = coords.alt;
-        f64[baseDoubleIdx + 12] = estNombreFini(gastDeg) ? (gastDeg * (Math.PI / 180.0)) : 0.0;
-        f64[baseDoubleIdx + 13] = xpArcsec;
-        f64[baseDoubleIdx + 14] = ypArcsec;
-        f64[baseDoubleIdx + 15] = meteo.tempC;
-        f64[baseDoubleIdx + 16] = meteo.presHpa;
-        f64[baseDoubleIdx + 17] = meteo.humiditePct;
-        f64[baseDoubleIdx + 18] = NaN;
-        f64[baseDoubleIdx + 19] = NaN;
+        ecrireDoubleOffset(f64, baseOffset, 0, xICRF);
+        ecrireDoubleOffset(f64, baseOffset, 8, yICRF);
+        ecrireDoubleOffset(f64, baseOffset, 16, zICRF);
+        ecrireDoubleOffset(f64, baseOffset, 24, vx);
+        ecrireDoubleOffset(f64, baseOffset, 32, vy);
+        ecrireDoubleOffset(f64, baseOffset, 40, vz);
+        ecrireDoubleOffset(f64, baseOffset, 48, 0.0);
+        ecrireDoubleOffset(f64, baseOffset, 56, 0.0);
+        ecrireDoubleOffset(f64, baseOffset, 64, 0.0);
+        ecrireDoubleOffset(f64, baseOffset, 72, coords.lat);
+        ecrireDoubleOffset(f64, baseOffset, 80, coords.lon);
+        ecrireDoubleOffset(f64, baseOffset, 88, coords.alt);
+        ecrireDoubleOffset(f64, baseOffset, 96, estNombreFini(gastDeg) ? (gastDeg * (Math.PI / 180.0)) : NaN);
+        ecrireDoubleOffset(f64, baseOffset, 104, xpArcsec);
+        ecrireDoubleOffset(f64, baseOffset, 112, ypArcsec);
+        ecrireDoubleOffset(f64, baseOffset, 120, meteo.tempC);
+        ecrireDoubleOffset(f64, baseOffset, 128, meteo.presHpa);
+        ecrireDoubleOffset(f64, baseOffset, 136, meteo.humiditePct);
+        ecrireDoubleOffset(f64, baseOffset, 144, NaN);
+        ecrireDoubleOffset(f64, baseOffset, 152, NaN);
 
-        i32[(baseOffset + 160) >> 2] = corpsType;
+        ecrireInt32Offset(i32, baseOffset, 160, corpsType);
 
-        f64[(baseOffset + 168) >> 3] = dSunAstroAu;
-        f64[(baseOffset + 176) >> 3] = dSunEarthAu;
-        f64[(baseOffset + 184) >> 3] = rAstreKm;
-        f64[(baseOffset + 192) >> 3] = NaN;
-        f64[(baseOffset + 200) >> 3] = NaN;
-        f64[(baseOffset + 208) >> 3] = estNombreFini(obliquiteDeg) ? obliquiteDeg : NaN;
-        f64[(baseOffset + 216) >> 3] = estNombreFini(sunTrueLong) ? sunTrueLong : NaN;
-        f64[(baseOffset + 224) >> 3] = sunGeoX;
-        f64[(baseOffset + 232) >> 3] = sunGeoY;
-        f64[(baseOffset + 240) >> 3] = sunGeoZ;
-        f64[(baseOffset + 248) >> 3] = moonGeoX;
-        f64[(baseOffset + 256) >> 3] = moonGeoY;
-        f64[(baseOffset + 264) >> 3] = moonGeoZ;
-        f64[(baseOffset + 272) >> 3] = timestampSec;
-        f64[(baseOffset + 280) >> 3] = deltaTSeconds;
+        ecrireDoubleOffset(f64, baseOffset, 168, estNombreFini(dSunAstroAu) ? dSunAstroAu : NaN);
+        ecrireDoubleOffset(f64, baseOffset, 176, estNombreFini(dSunEarthAu) ? dSunEarthAu : NaN);
+        ecrireDoubleOffset(f64, baseOffset, 184, rAstreKm);
+        ecrireDoubleOffset(f64, baseOffset, 192, NaN);
+        ecrireDoubleOffset(f64, baseOffset, 200, NaN);
+        ecrireDoubleOffset(f64, baseOffset, 208, estNombreFini(obliquiteDeg) ? obliquiteDeg : NaN);
+        ecrireDoubleOffset(f64, baseOffset, 216, estNombreFini(sunTrueLong) ? sunTrueLong : NaN);
+        ecrireDoubleOffset(f64, baseOffset, 224, sunGeoX);
+        ecrireDoubleOffset(f64, baseOffset, 232, sunGeoY);
+        ecrireDoubleOffset(f64, baseOffset, 240, sunGeoZ);
+        ecrireDoubleOffset(f64, baseOffset, 248, moonGeoX);
+        ecrireDoubleOffset(f64, baseOffset, 256, moonGeoY);
+        ecrireDoubleOffset(f64, baseOffset, 264, moonGeoZ);
+        ecrireDoubleOffset(f64, baseOffset, 272, timestampSec);
+        ecrireDoubleOffset(f64, baseOffset, 280, deltaTSeconds);
 
         Module._executerCalculOptime(wasmContextPtr, 0.0);
         const outDoubleIdx = (baseOffset + offsetOutput) >> 3;
         const budgetIdx = (baseOffset + offsetBudget) >> 3;
 
-        const azOut = lireDoubleOuNull(f64, outDoubleIdx, 0, 0);
-        const elevGeomOut = lireDoubleOuNull(f64, outDoubleIdx, 1, 1);
-        const elevRefrOut = lireDoubleOuNull(f64, outDoubleIdx, 2, 2);
-        const raOut = lireDoubleOuNull(f64, outDoubleIdx, 3, 3);
-        const decOut = lireDoubleOuNull(f64, outDoubleIdx, 4, 4);
-        const distOut = lireDoubleOuNull(f64, outDoubleIdx, 5, 5);
-        const leverOut = lireDoubleOuNull(f64, outDoubleIdx, 6, 6);
-        const coucherOut = lireDoubleOuNull(f64, outDoubleIdx, 7, 7);
-        const airMassOut = lireDoubleOuNull(f64, outDoubleIdx, 8, 8);
-        const irradianceOut = lireDoubleOuNull(f64, outDoubleIdx, 9, 9);
-        const deltaTOut = lireDoubleOuNull(f64, outDoubleIdx, 10, 10);
-        const ghaOut = lireDoubleOuNull(f64, outDoubleIdx, 11, 11);
-        const jdeOut = lireDoubleOuNull(f64, outDoubleIdx, 12, 12);
-        const magAppOut = lireDoubleOuNull(f64, outDoubleIdx, 13, 13);
-        const crepOut = lireDoubleOuNull(f64, outDoubleIdx, 17, 17);
-        const visDurOut = lireDoubleOuNull(f64, outDoubleIdx, 18, 18);
-        const angDiamOut = lireDoubleOuNull(f64, outDoubleIdx, 19, 19);
-        const radVelOut = lireDoubleOuNull(f64, outDoubleIdx, 22, 22);
+        const azOut = lireDoubleOuNull(f64, outDoubleIdx, 0);
+        const elevGeomOut = lireDoubleOuNull(f64, outDoubleIdx, 1);
+        const elevRefrOut = lireDoubleOuNull(f64, outDoubleIdx, 2);
+        const raOut = lireDoubleOuNull(f64, outDoubleIdx, 3);
+        const decOut = lireDoubleOuNull(f64, outDoubleIdx, 4);
+        const distOut = lireDoubleOuNull(f64, outDoubleIdx, 5);
+        const leverOut = lireDoubleOuNull(f64, outDoubleIdx, 6);
+        const coucherOut = lireDoubleOuNull(f64, outDoubleIdx, 7);
+        const airMassOut = lireDoubleOuNull(f64, outDoubleIdx, 8);
+        const irradianceOut = lireDoubleOuNull(f64, outDoubleIdx, 9);
+        const deltaTOut = lireDoubleOuNull(f64, outDoubleIdx, 10);
+        const ghaOut = lireDoubleOuNull(f64, outDoubleIdx, 11);
+        const jdeOut = lireDoubleOuNull(f64, outDoubleIdx, 12);
+        const magAppOut = lireDoubleOuNull(f64, outDoubleIdx, 13);
+        const shadowLenOut = lireDoubleOuNull(f64, outDoubleIdx, 14);
+        const crepOut = lireDoubleOuNull(f64, outDoubleIdx, 17);
+        const visDurOut = lireDoubleOuNull(f64, outDoubleIdx, 18);
+        const angDiamOut = lireDoubleOuNull(f64, outDoubleIdx, 19);
+        const radVelOut = lireDoubleOuNull(f64, outDoubleIdx, 22);
+        const skyGlowOut = lireDoubleOuNull(f64, outDoubleIdx, 24);
+        const visCodeOut = lireInt32OuNull(i32, baseOffset + offsetOutput + 224);
 
         const gumAstre = {
             rayleighLimitArcsec: lireDoubleOuNull(f64, budgetIdx, 0),
@@ -677,17 +803,29 @@ if (segInfo.horsBornes) {
             airMass: (estNombreFini(airMassOut) && airMassOut > 0) ? airMassOut : null,
             irradiance: (estNombreFini(irradianceOut) && irradianceOut >= 0) ? irradianceOut : null,
             magnitudeApparente: estNombreFini(magAppOut) ? magAppOut : null,
+            shadowLength: (estNombreFini(shadowLenOut) && shadowLenOut >= 0) ? shadowLenOut : null,
             angularDiamArcsec: (estNombreFini(angDiamOut) && angDiamOut > 0) ? angDiamOut : null,
+            skyGlowMagArcsec2: estNombreFini(skyGlowOut) ? skyGlowOut : null,
+            surfaceBrightness: null,
+            occultationCode: null,
+            occultationPct: null,
             illuminatedFraction: null,
             moonPhasePct: null,
             astreAgeDays: null,
+            astreMeanTimeDisplay: null,
+            astreTrueTimeDisplay: null,
+            astreEqTempsMin: null,
+            astreEccentricity: null,
+            astreObliquity: null,
             radialVelocityKmS: radVelOut,
             ghaDeg: ghaOut,
             jde: jdeOut,
             deltaT: estNombreFini(deltaTOut) ? deltaTOut : deltaTSeconds,
             gumBudget: gumAstre,
-            horsBornesEphem: segInfo.horsBornes,
-            visibiliteCode: determinerCodeVisibilite(elevRefrOut, meteo.cloudCoverPct)
+            horsBornesEphem: false,
+            visibiliteCode: estNombreFini(visCodeOut)
+                ? visCodeOut
+                : determinerCodeVisibilite(elevRefrOut, meteo.cloudCoverPct)
         };
     });
 
@@ -698,11 +836,13 @@ if (segInfo.horsBornes) {
         geoidOndulationM: geoidOndulationM,
         gumBudget: budgetGumGlobal,
         horsBornesEphem: alerteHorsBornes,
+        corpsHorsBornes,
         metrics: {
             gastDeg: estNombreFini(gastDeg) ? gastDeg : null,
             obliquiteDeg: estNombreFini(obliquiteDeg) ? obliquiteDeg : null,
+            longSolaireDeg: estNombreFini(sunTrueLong) ? sunTrueLong : null,
             eqTempsMin: estNombreFini(eqTempsMin) ? eqTempsMin : null,
-            longSolaireDeg: estNombreFini(sunTrueLong) ? sunTrueLong : null
+            excentricite: null
         }
     });
 }
